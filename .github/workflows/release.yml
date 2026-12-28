@@ -1,0 +1,82 @@
+name: Build & Attach Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to build and attach asset to (e.g. v1.0)'
+        required: true
+        default: 'v1.0'
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-2022
+    steps:
+      - name: Determine tag
+        id: tag
+        shell: pwsh
+        run: |
+          if ("${{ github.event_name }}" -eq "workflow_dispatch") {
+            $t = "${{ inputs.tag }}"
+          } else {
+            $t = "${{ github.ref_name }}"
+          }
+          echo "name=$t" >> $env:GITHUB_OUTPUT
+
+      - name: Checkout tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.tag.outputs.name }}
+
+      - name: Setup MSVC x86 (VS 2022)
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x86
+
+      - name: Build Release (matching src/build_release.bat)
+        shell: cmd
+        run: |
+          cd src
+          echo === rpmalloc ===
+          cl /nologo /O2 /MT /W3 /I..\vendor\rpmalloc /DENABLE_ADAPTIVE_THREAD_CACHE=1 /DGLOBAL_CACHE_MULTIPLIER=2 /c ..\vendor\rpmalloc\rpmalloc.c || exit /b 2
+          echo === tapi32.dll ===
+          rc /nologo /d AOTR_PROXY /fo version_proxy.res version.rc || exit /b 3
+          cl /nologo /O2 /MT /W3 /DAOTR_PROD /DAOTR_PROXY /LD /I..\vendor\rpmalloc /Fo:proxy_ /Fe:tapi32.new.dll aotr_accel.cpp rpmalloc.obj version_proxy.res /link kernel32.lib user32.lib advapi32.lib /MAP || exit /b 4
+          echo === d3d9.dll ===
+          cl /nologo /O2 /MT /W3 /GS- /LD /Fo:select_ /Fe:d3d9.new.dll d3d9_select.cpp /link kernel32.lib user32.lib libcmt.lib libvcruntime.lib libucrt.lib /ENTRY:SelEntry /MAP || exit /b 5
+          set ACC=..\dist\accelerator
+          mkdir "%ACC%\dxvk"
+          copy /y tapi32.new.dll ..\dist\tapi32.dll >nul
+          copy /y d3d9.new.dll ..\dist\d3d9.dll >nul
+          copy /y ..\vendor\dxvk\d3d9_dxvk3.dll "%ACC%\dxvk\d3d9_dxvk3.dll" >nul
+          copy /y ..\vendor\dxvk\d3d9_dxvk2.dll "%ACC%\dxvk\d3d9_dxvk2.dll" >nul
+          copy /y ..\vendor\dxvk\d3d9_dxvk1.dll "%ACC%\dxvk\d3d9_dxvk1.dll" >nul
+          copy /y ..\vendor\dxvk\README.txt "%ACC%\dxvk\README.txt" >nul
+          copy /y ..\packaging\dxvk.conf "%ACC%\dxvk.conf" >nul
+          copy /y ..\packaging\README.txt ..\dist\README.txt >nul
+          copy /y ..\packaging\INSTALL.txt ..\dist\INSTALL.txt >nul
+          copy /y ..\packaging\bfme2_accel.default.ini "%ACC%\bfme2_accel.ini" >nul
+          dir /b /s ..\dist
+
+      - name: Package zip
+        shell: pwsh
+        run: |
+          $tag = "${{ steps.tag.outputs.name }}"
+          $zip = "RotWK-Accelerator-$tag.zip"
+          Compress-Archive -Path "dist\*" -DestinationPath $zip -Force
+          Get-Item $zip | Format-List Name, Length
+
+      - name: Upload to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: pwsh
+        run: |
+          $tag = "${{ steps.tag.outputs.name }}"
+          $zip = "RotWK-Accelerator-$tag.zip"
+          gh release upload $tag $zip --clobber
