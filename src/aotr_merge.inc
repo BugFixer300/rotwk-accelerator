@@ -53,8 +53,12 @@
 #define MG_PAL_ENGINE  0x00DD90F8            // the engine's palette scratch: 100 entries of 32 bytes
 #define MG_PAL_MAX     100
 #define MG_MAXK        16
-#define MG_N           4096
-#define MG_AN          8192
+#define MG_N           16384                 // models known (a power of two). It was 4,096: S's 139-minute match of 27 December 2026
+                                             // filled it after an hour, and every model met later was drawn mesh by mesh
+#define MG_NBITS       14
+#define MG_AN          16384                 // buffers swapped (two a model with a twin)
+#define MG_ANBITS      14
+#define MG_STALE       3600u                 // frames without being met before a model without a twin gives up its place
 
 static const BYTE kMgFlushOrig[MG_FLUSH_LEN] = {
     0x8B,0x45,0x08,              // mov eax, [ebp+8]         next
@@ -77,8 +81,10 @@ struct MgEnt {
     DWORD vb0, ib0, vbM, ibM;                // the engine's buffers and their multi-copy twins
     DWORD V, P, bytes, lastFrame;
     WORD  B, K, stride, idxOff, maxRun, runs;
-    BYTE  state, why, idx32, waits;          // waits: no room last time (lastFrame says when)
+    BYTE  state, why, noSwap, waits;         // noSwap: its buffers found no place in the swap table; waits: no room last time (lastFrame says when)
     DWORD gen;                               // which use of this slot (a build answers only the one that asked)
+    DWORD used;                              // frame it was last met in a batch
+    DWORD asked;                             // copies the last build asked for (it can get fewer: joints, 16-bit indices)
 };
 struct MgAl { DWORD from, to; };
 struct MgCtx { LONG armed, live, single, view; DWORD n, B, total, fxinfo, fx, tech; DWORD mesh[MG_MAXK]; };   // fx, tech, view: what this draw uses, 0 = not known
@@ -96,6 +102,8 @@ static DWORD  g_mgBudget = 48u << 20, g_mgBytes = 0;
 static DWORD  g_mgOutBytes = 0;              // twins being built: room already promised
 static LONG   g_mgFull = 0, g_mgFullAt = 0;  // no room and nothing idle: no search before g_mgFullAt
 static volatile LONG g_mgEvicted = 0, g_mgPutOff = 0;
+static volatile LONG g_mgKnown = 0, g_mgRecycled = 0, g_mgGrown = 0, g_mgNoSwapN = 0;   // places taken / taken over from an old model / twins rebuilt with more copies
+static volatile LONG g_mgCopies[3];          // twins by number of copies: 2, 3-4, 5 and more
 static LONG   g_mgPend[256];
 static LONG   g_mgPendCount = 0, g_mgJobsOut = 0;   // game thread: entries waiting for a build / builds on the render thread
 static DWORD  g_mgGen = 0;
@@ -121,7 +129,7 @@ static MgFx* mgFxSlot(DWORD fx, DWORD tech, bool create) {
     return old;
 }
 // why a skinned mesh was drawn alone (the merge line, every 5 s)
-enum { MW_RIGID = 0, MW_CPU, MW_LAST, MW_MESH, MW_REFUSED, MW_MODEL, MW_TWIN, MW_EFFECT, MW_PALETTE, MW_MATRIX, MW_SHADER, MW_N };
+enum { MW_RIGID = 0, MW_CPU, MW_LAST, MW_MESH, MW_REFUSED, MW_MODEL, MW_TWIN, MW_EFFECT, MW_PALETTE, MW_MATRIX, MW_SHADER, MW_FULL, MW_N };
 static volatile LONG g_mgWhyN[MW_N];
 #define MG_ALONE(w) do { g_mgWhyN[w]++; return 1; } while (0)
 static volatile LONG g_mgProofOk = 0, g_mgProofOkV = 0, g_mgProofBad = 0, g_mgFaults = 0, g_mgReady = 0, g_mgBuilt = 0, g_mgDropped = 0;
@@ -139,7 +147,7 @@ static void mgSwitchOff(const char* why) {
 }
 
 // ---------------------------------------------------------------- the buffer swap
-static __forceinline DWORD mgAlHash(DWORD b) { return (b * 2654435761u) >> 19; }
+static __forceinline DWORD mgAlHash(DWORD b) { return (b * 2654435761u) >> (32 - MG_ANBITS); }
 static DWORD mgAlias(DWORD b) {
     const MgAl* t = g_mgAl;
     DWORD h = mgAlHash(b);
@@ -153,35 +161,45 @@ static DWORD mgAlias(DWORD b) {
 static void mgAliasRebuild() {                               // game thread; readers keep the old table until the swap
     MgAl* t = (g_mgAl == g_mgAlA) ? g_mgAlB : g_mgAlA;
     memset(t, 0, sizeof(g_mgAlA));
-    LONG live = 0;
+    LONG live = 0, noSwap = 0, copies[3] = { 0, 0, 0 };
     for (int i = 0; i < MG_N; ++i) {
         MgEnt& e = g_mgE[i];
         if (e.state != MG_READY) continue;
+        e.noSwap = 0;
         const DWORD pair[2][2] = { { e.vb0, e.vbM }, { e.ib0, e.ibM } };
         for (int p = 0; p < 2; ++p) {
             DWORD h = mgAlHash(pair[p][0]);
+            bool in = false;
             for (int k = 0; k < 16; ++k) {
                 MgAl& a = t[(h + k) & (MG_AN - 1)];
-                if (!a.from) { a.to = pair[p][1]; a.from = pair[p][0]; break; }
+                if (!a.from) { a.to = pair[p][1]; a.from = pair[p][0]; in = true; break; }
             }
+            if (!in) { e.noSwap = 1; ++noSwap; }             // a shared draw needs both twins bound; a single draw is right with either
         }
+        copies[e.K <= 2 ? 0 : e.K <= 4 ? 1 : 2]++;
         ++live;
     }
     g_mgAl = t;
-    g_mgReady = live;
+    g_mgReady = live; g_mgNoSwapN = noSwap;
+    for (int i = 0; i < 3; ++i) g_mgCopies[i] = copies[i];
     InterlockedExchange(&g_mgAny, live ? 1 : 0);
 }
 static MgEnt* mgFind(DWORD fxinfo, DWORD model, bool create) {
-    DWORD h = (fxinfo * 2654435761u) >> 20;
-    MgEnt* spare = NULL;
+    DWORD h = (fxinfo * 2654435761u) >> (32 - MG_NBITS);
+    const DWORD now = (DWORD)g_mkFrames;
+    MgEnt* spare = NULL; MgEnt* old = NULL;
     for (int i = 0; i < 32; ++i) {
         MgEnt& e = g_mgE[(h + i) & (MG_N - 1)];
         if (e.fxinfo == fxinfo && e.state != MG_FREE) return &e;
         if (e.state == MG_FREE) { if (!spare) spare = &e; if (!e.fxinfo) break; }
+        else if (e.state == MG_SEEN && now - e.used > MG_STALE && (!old || now - e.used > now - old->used)) old = &e;   // holds nothing, not met for a minute
     }
-    if (!create || !spare) return NULL;
+    if (!create) return NULL;
+    if (spare) g_mgKnown++;
+    else if (old) { spare = old; g_mgRecycled++; }
+    else return NULL;
     memset(spare, 0, sizeof(*spare));
-    spare->fxinfo = fxinfo; spare->model = model; spare->state = MG_SEEN; spare->gen = ++g_mgGen;
+    spare->fxinfo = fxinfo; spare->model = model; spare->state = MG_SEEN; spare->gen = ++g_mgGen; spare->used = now;
     return spare;
 }
 static void mgRelease(MgEnt& e) {                            // game thread: hand the twins back through the queue
@@ -191,14 +209,14 @@ static void mgRelease(MgEnt& e) {                            // game thread: han
     e.vbM = e.ibM = 0; e.bytes = 0;
 }
 static void mgForget(DWORD fxinfo) {                         // the engine is destroying this FX mesh info
-    DWORD h = (fxinfo * 2654435761u) >> 20;
+    DWORD h = (fxinfo * 2654435761u) >> (32 - MG_NBITS);
     for (int i = 0; i < 32; ++i) {
         MgEnt& e = g_mgE[(h + i) & (MG_N - 1)];
         if (!e.fxinfo) return;
         if (e.fxinfo != fxinfo || e.state == MG_FREE) continue;
         bool was = e.state == MG_READY;
         if (g_mgCtx.fxinfo == fxinfo) { g_mgCtx.armed = 0; g_mgCtx.live = 0; g_mgCtx.single = 0; }
-        e.state = MG_FREE; e.fxinfo = 0xFFFFFFFF;
+        e.state = MG_FREE; e.fxinfo = 0xFFFFFFFF; g_mgKnown--;
         if (was) { mgAliasRebuild(); mgRelease(e); g_mgDropped++; }      // the swap goes first, then the twins
         return;
     }
@@ -419,6 +437,12 @@ static __forceinline bool mgMeshOk(DWORD mesh, DWORD model) {
     if (*(WORD*)(ULONG_PTR)(mesh + 0x300) != 0) return false;
     return mgHTreeOf(mesh) != 0;
 }
+// Copies a twin is built with. Every twin used to hold MergeMaxMeshes copies, also for models that never stand more
+// than two together; S's match kept the 128 MB full with about 1,000 models. Now it follows the longest run seen.
+static DWORD mgCopiesFor(DWORD run) {
+    DWORD k = run <= 2 ? 2 : run <= 4 ? 4 : (DWORD)g_mgKMax;
+    return k > (DWORD)g_mgKMax ? (DWORD)g_mgKMax : k;
+}
 static void mgQueue(MgEnt* e) {
     if (g_mgPendCount >= 256) return;
     e->state = MG_QUEUED;
@@ -439,8 +463,10 @@ static DWORD mgPlan(DWORD remaining, DWORD cur, DWORD shader) {
     if (c.view && !g_mgProvenV) MG_ALONE(MW_EFFECT);
     if (!mgMeshOk(mesh0, model)) MG_ALONE(MW_MESH);
     MgEnt* e = mgFind(fxi, model, true);
-    if (!e || e->state == MG_REFUSED) MG_ALONE(MW_REFUSED);
-    DWORD capK = e->state == MG_READY ? e->K : (DWORD)g_mgKMax;
+    if (!e) MG_ALONE(MW_FULL);
+    e->used = (DWORD)g_mkFrames;
+    if (e->state == MG_REFUSED) MG_ALONE(MW_REFUSED);
+    const DWORD capK = (DWORD)g_mgKMax;
     DWORD r = 1;
     while (r < remaining && r < capK) {
         DWORD m = *(DWORD*)(ULONG_PTR)(cur + r * 0x20);
@@ -461,9 +487,23 @@ static DWORD mgPlan(DWORD remaining, DWORD cur, DWORD shader) {
         mgAliasRebuild(); mgRelease(*e);
         return 1;
     }
+    if (e->noSwap) MG_ALONE(MW_TWIN);
     int why;
     DWORD elems = mgPaletteSize(c, &why);
     DWORD k = elems / e->B;
+    if (r > e->K && mgCopiesFor(r) > e->asked && k > e->K) {     // longer runs than it was built for
+        static LONG at = 0;                                                        // one a frame: each takes the swap table apart once
+        if (e->runs < 60) ++e->runs;
+        else if (at != g_mkFrames && g_mgPendCount < 256 &&
+                 g_mgBytes + g_mgOutBytes + e->bytes / e->K * mgCopiesFor(r) <= g_mgBudget) {                      // (only with room: the small twin is better than none)
+            at = g_mkFrames; g_mgGrown++;
+            e->state = MG_SEEN;                                                    // the swap goes first, then the twins; the frame's
+            mgAliasRebuild(); mgRelease(*e);                                       // earlier draws are ahead of the release in the queue
+            mgQueue(e);
+            MG_ALONE(MW_TWIN);
+        }
+    }
+    if (k > e->K) k = e->K;
     if (k > r) k = r;
     if (k < 2) MG_ALONE(why);
     c.n = k; c.B = e->B; c.total = k * e->B;
@@ -622,7 +662,8 @@ static int mgJobPrepare(MgEnt* e, MgJob* j) {
         void* vb0 = *(void**)(ULONG_PTR)(vbo + 0x1C); void* ib0 = *(void**)(ULONG_PTR)(ibo + 0x14);
         if (!vb0 || !ib0 || stride < 16 || stride > 256) return 6;
         if (mgAlias((DWORD)(ULONG_PTR)vb0) != (DWORD)(ULONG_PTR)vb0 || mgAlias((DWORD)(ULONG_PTR)ib0) != (DWORD)(ULONG_PTR)ib0) return 18;   // another model owns these buffers
-        DWORD K = (DWORD)g_mgKMax;
+        DWORD K = mgCopiesFor(e->maxRun);
+        e->asked = K;
         if (K > MG_PAL_MAX / B) K = MG_PAL_MAX / B;
         if (K > MG_MAXK) K = MG_MAXK;
         if (K < 2) return 13;
@@ -670,7 +711,7 @@ static void mgFrameTick() {                                  // game thread, at 
         if (st == 2) {
             if (mine && g_mgBytes + j.bytes <= g_mgBudget) {
                 e->vb0 = (DWORD)(ULONG_PTR)j.vb0; e->ib0 = (DWORD)(ULONG_PTR)j.ib0; e->vbM = j.vbM; e->ibM = j.ibM;
-                e->V = j.V; e->P = j.P; e->B = (WORD)j.B; e->K = (WORD)j.K; e->stride = (WORD)j.stride; e->idxOff = (WORD)j.idxOff; e->idx32 = j.isz == 4;
+                e->V = j.V; e->P = j.P; e->B = (WORD)j.B; e->K = (WORD)j.K; e->stride = (WORD)j.stride; e->idxOff = (WORD)j.idxOff; e->runs = 0;
                 e->bytes = j.bytes; g_mgBytes += j.bytes; e->lastFrame = (DWORD)g_mkFrames;
                 e->state = MG_READY; e->waits = 0; g_mgBuilt++; changed = true;
             } else {                                         // the model went away meanwhile, or the budget filled up
@@ -729,6 +770,7 @@ static void mgMs(LONG64 ticks, LONG frames, char* out) {                        
 static void rtWaitReport(LONG frames); static void mcReport(LONG frames);    // aotr_waits.inc (build 112)
 static void mpReport5(LONG frames, char* out);                              // aotr_meshpart.inc (build 142)
 static void hiReport5();                                                    // aotr_hitch.inc (build 207)
+static void pwReport5(LONG frames);                                         // aotr_posewarm2.inc
 static DWORD WINAPI mgBudget(LPVOID) {
     LONG lF = 0, lFl = 0, lEl = 0; LONG64 l[8]; memset(l, 0, sizeof(l));
     for (;;) {
@@ -758,6 +800,7 @@ static DWORD WINAPI mgBudget(LPVOID) {
           logf("frames: %d in these 5 s by length - under 20 ms %d, 20-25 %d, 25-33 %d, 33-40 %d, 40-50 %d, 50-67 %d, 67-100 %d, 100-200 %d, over 200 %d | the longest %d.%d ms",
                (int)tot, (int)fh[0], (int)fh[1], (int)fh[2], (int)fh[3], (int)fh[4], (int)fh[5], (int)fh[6], (int)fh[7], (int)fh[8], (int)(mx / 10), (int)(mx % 10)); }
         hiReport5();                                                              // build 207: the long frames of these 5 s, one by one
+        pwReport5(df);                                                            // the scene list walk ahead of each pass
         prReport5();                                                              // build 210: idea K step 1 - repeated BeginPass calls (every 30 s)
         // every 30 s of play: the logic share split by module type (those timers run in every build as well)
         static LONG acc = 0, ticks = 0;
@@ -811,11 +854,13 @@ static DWORD WINAPI mgReport(LPVOID) {
         LONG b = g_rgCutsBefore, a = g_rgCutsAfter, rn = g_rgRuns, ov = g_rgOver; LONG64 t = rd64(&g_rgTicks);
         char ms[16]; mgMs(t - lt, df, ms);
         logf("merge: drawn alone, a frame - not skinned %d, skinned on the CPU %d, last or only one of its batch %d, own transform or no skeleton %d, model refused %d, "
-             "next one is another model %d, no multi-copy buffer yet %d, effect not known yet %d, palette too small %d, matrix palette %d, other shader %d | outside the shadow pass %d shared draws carrying %d meshes (%s) | MergeGroup %s: %d runs of one model a frame, cut %d times before and %d after (too many kinds: %d), %s ms a frame",
-             (int)w[MW_RIGID], (int)w[MW_CPU], (int)w[MW_LAST], (int)w[MW_MESH], (int)w[MW_REFUSED], (int)w[MW_MODEL], (int)w[MW_TWIN], (int)w[MW_EFFECT], (int)w[MW_PALETTE], (int)w[MW_MATRIX], (int)w[MW_SHADER],
+             "next one is another model %d, no multi-copy buffer yet %d, effect not known yet %d, palette too small %d, matrix palette %d, other shader %d, model table full %d | outside the shadow pass %d shared draws carrying %d meshes (%s) | MergeGroup %s: %d runs of one model a frame, cut %d times before and %d after (too many kinds: %d), %s ms a frame",
+             (int)w[MW_RIGID], (int)w[MW_CPU], (int)w[MW_LAST], (int)w[MW_MESH], (int)w[MW_REFUSED], (int)w[MW_MODEL], (int)w[MW_TWIN], (int)w[MW_EFFECT], (int)w[MW_PALETTE], (int)w[MW_MATRIX], (int)w[MW_SHADER], (int)w[MW_FULL],
              (int)(dgv / df), (int)(dmv / df), !g_mgViews ? "MergeViews = 0" : g_mgProvenV ? "proven" : "proving",
              g_rgOn ? "ON" : "off", (int)((rn - lr) / df), (int)((b - lb) / df), (int)((a - la) / df), (int)((ov - lo) / df), ms);
         lb = b; la = a; lr = rn; lo = ov; lt = t;
+        logf("merge: models known %d of %d places, places taken over from models not met for a minute %d | multi-copy buffers with 2 copies %d, 3-4 %d, 5 or more %d (rebuilt for longer runs %d, no place in the swap table %d) | memory %d of %d MB",
+             (int)g_mgKnown, MG_N, (int)g_mgRecycled, (int)g_mgCopies[0], (int)g_mgCopies[1], (int)g_mgCopies[2], (int)g_mgGrown, (int)g_mgNoSwapN, (int)(g_mgBytes >> 20), (int)(g_mgBudget >> 20));
     }
 }
 
@@ -829,7 +874,7 @@ static void installMerge() {
     if (k > MG_MAXK) k = MG_MAXK;
     g_rgWanted = GetPrivateProfileIntA("Engine", "MergeGroup", 1, ini) > 0;
     g_mgViews = GetPrivateProfileIntA("Engine", "MergeViews", 1, ini) > 0;
-    int mb = (int)GetPrivateProfileIntA("Engine", "MergeBudgetMB", 128, ini);   // build 126: 128 (was 48 - full in a long match, 540 models left alone)
+    int mb = (int)GetPrivateProfileIntA("Engine", "MergeBudgetMB", 192, ini);   // build 126: 128 (was 48 - full in a long match, 540 models left alone); 192 since the model table no longer fills up
     if (mb < 4) mb = 4;
     if (mb > 256) mb = 256;
     __try {

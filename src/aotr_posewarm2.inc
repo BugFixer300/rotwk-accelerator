@@ -41,6 +41,17 @@ static HANDLE  g_pwSem = NULL;
 static int     g_pwNW = 0;
 static volatile LONG g_pwNext = 0, g_pwCount = 0, g_pwDone = 0, g_pwMxcsr = 0x1F80, g_pwFpcw = 0x27F;
 static volatile LONG g_pwKill = 0, g_pwCheckLeft = 20000, g_pwCheckTick = 0;
+// The scene list as each phase walked it last time. The walk is the first code of a frame to touch most of these objects,
+// so nearly every step waited for memory (S's log of 27 December 2026: one instruction, 15 % of the shadow pass at the
+// climax). The list hardly changes between frames, so last time's entries tell what to fetch a few steps ahead. They
+// are only hints: a prefetch reads nothing the program can see and never faults, also on memory that was freed.
+#define PW_SCAN    16384
+#define PW_AHEAD   12
+struct PwScan { DWORD node, obj; };
+static PwScan* g_pwScan[PH_N];
+static LONG    g_pwScanN[PH_N];
+static volatile LONG g_pwScanSteps = 0;
+#define PW_FETCH(a) _mm_prefetch((const char*)(ULONG_PTR)(a), _MM_HINT_T0)
 static LONG g_pwLastJobs[PH_N];                               // jobs of the previous pass per phase: wake workers before the scan
 static volatile LONG g_pwWarmed = 0, g_pwSkips = 0, g_pwStale = 0, g_pwChecked = 0, g_pwMismatch = 0, g_pwPasses = 0, g_pwFaults = 0;
 static volatile LONG g_pwBoundsOn = 1, g_pwBoundsWarmed = 0;
@@ -221,8 +232,16 @@ static void __fastcall hkCustRender(void* scene, void* edx, void* rinfo) {
     if (g_pwLastJobs[ph] >= 8) { woke = g_pwLastJobs[ph] / 24; if (woke > g_pwNW) woke = g_pwNW; if (woke > 0) ReleaseSemaphore(g_pwSem, woke, NULL); }
     __try {
         DWORD head = (DWORD)(ULONG_PTR)scene + 0xF0, node = *(DWORD*)(ULONG_PTR)(head + 4);
-        for (int guard = 0; node && node != head && guard < 200000 && n < PW_MAXJOBS; ++guard) {
+        PwScan* hint = g_pwScan[ph];
+        const LONG hints = hint ? g_pwScanN[ph] : 0;
+        LONG guard = 0;
+        for (; node && node != head && guard < 200000 && n < PW_MAXJOBS; ++guard) {
+            if (guard + PW_AHEAD < hints) {
+                const PwScan& s = hint[guard + PW_AHEAD];
+                PW_FETCH(s.node); PW_FETCH(s.obj); PW_FETCH(s.obj + 0xF4); PW_FETCH(s.obj + 0x110);
+            }
             DWORD o = *(DWORD*)(ULONG_PTR)(node + 0xC);
+            if (hint && guard < PW_SCAN) { hint[guard].node = node; hint[guard].obj = o ? o - 8 : node; }
             node = *(DWORD*)(ULONG_PTR)(node + 4);
             if (!o) continue;
             o -= 8;
@@ -242,6 +261,8 @@ static void __fastcall hkCustRender(void* scene, void* edx, void* rinfo) {
             memcpy(j.in, (void*)(ULONG_PTR)(o + 0x18), 48); memcpy(j.in + 48, (void*)(ULONG_PTR)(o + 0xF8), 40);
             ++n;
         }
+        g_pwScanN[ph] = guard < PW_SCAN ? guard : PW_SCAN;
+        g_pwScanSteps += guard;
     } __except (EXCEPTION_EXECUTE_HANDLER) { n = 0; g_pwFaults++; }
     g_pwScanTicks += qpcNow() - t0;
     g_pwLastJobs[ph] = n;
@@ -335,6 +356,89 @@ static bool pwTrySkipFull(DWORD o) {
     }
     return false;
 }
+// Units that play the same animation in step share one computed pose: 0x479822 goes through the meshes of every such unit
+// each frame and hangs them on the first one's. Each mesh was last touched in the frame before, so each asked memory on
+// its own: 3.5 % of the game thread at the climax sat on the reference count in 0x59C2F0 (Get_Sub_Object). Right before
+// that loop the engine asks the unit for its number of meshes; at that moment the meshes of the unit PM_AHEAD places on
+// are fetched. Which unit that will be is taken from the frame before (a hint, as above; PW_FETCH never faults).
+#define PM_AT 0x004799C6
+#define PM_UNITS 4096
+#define PM_AHEAD 3
+static const BYTE kPmOrig[7] = { 0x8B,0x07, 0x8B,0xCF, 0xFF,0x50,0x74 };              // mov eax,[edi]; mov ecx,edi; call [eax+74h]
+struct PmUnit { DWORD obj; DWORD mesh[15]; };                                          // a cache line; meshes past 15 come as before
+static PmUnit* g_pmUnit = NULL;
+static LONG g_pmAt = 0, g_pmN = 0, g_pmFrame = -1;
+static __forceinline void pmMesh(DWORD m) { PW_FETCH(m); PW_FETCH(m + 0xC4); PW_FETCH(m + 0x310); }   // count and class, model, the pose it hangs on
+static void __cdecl pmFetch(DWORD o) {                                                 // game thread
+    if ((*(DWORD**)(ULONG_PTR)o)[0x78 / 4] != 0x0059C2F0 || !g_pmUnit) return;        // not an HLod
+    if (g_pmFrame != g_mkFrames) { g_pmFrame = g_mkFrames; g_pmN = g_pmAt; g_pmAt = 0; }
+    const LONG at = g_pmAt;
+    if (at >= PM_UNITS) return;
+    g_pmAt = at + 1;
+    if (at + PM_AHEAD < g_pmN) {
+        const PmUnit& u = g_pmUnit[at + PM_AHEAD];
+        PW_FETCH(u.obj); PW_FETCH(u.obj + 0x128);
+        for (int i = 0; i < 15 && u.mesh[i]; ++i) pmMesh(u.mesh[i]);
+    }
+    PmUnit& me = g_pmUnit[at];
+    const bool known = at < g_pmN && me.obj == o;
+    LONG lods = *(LONG*)(ULONG_PTR)(o + 0x120); DWORD lodArr = *(DWORD*)(ULONG_PTR)(o + 0x128);
+    int k = 0;
+    for (LONG l = 0; l < lods && k < 15; ++l) {
+        LONG cnt = *(LONG*)(ULONG_PTR)(lodArr + l * 0x28 + 0x10); DWORD items = *(DWORD*)(ULONG_PTR)(lodArr + l * 0x28 + 4);
+        for (LONG i = 0; i < cnt && k < 15; ++i) {
+            DWORD m = *(DWORD*)(ULONG_PTR)(items + i * 0x14);
+            if (!known) pmMesh(m);
+            me.mesh[k++] = m;
+        }
+    }
+    me.obj = o;
+    if (k < 15) me.mesh[k] = 0;
+}
+static __declspec(naked) void pmHook() {
+    __asm {
+        push edi
+        call pmFetch
+        add esp, 4
+        mov eax, [edi]
+        mov ecx, edi
+        jmp dword ptr [eax + 74h]
+    }
+}
+static void installPoseMates() {
+    char ini[MAX_PATH]; aotrPath(ini, "bfme2_accel.ini");
+    if (GetPrivateProfileIntA("Engine", "FetchAhead", 1, ini) <= 0) { logf("fetch: off ([Engine] FetchAhead = 0)."); return; }
+    for (int i = 0; i < PH_N; ++i) g_pwScan[i] = (PwScan*)VirtualAlloc(NULL, PW_SCAN * sizeof(PwScan), MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);   // without: the walk as before
+    g_pmUnit = (PmUnit*)VirtualAlloc(NULL, PM_UNITS * sizeof(PmUnit), MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    bool ok = false;
+    __try {
+        if (!memcmp((void*)PM_AT, kPmOrig, sizeof(kPmOrig)) && *(DWORD*)(0x00BEC7F0 + 0x78) == 0x0059C2F0) {
+            HANDLE fz[256]; int nf = 0;
+            suspendOthers(fz, &nf, 256);
+            DWORD op = 0;
+            if (VirtualProtect((void*)PM_AT, 7, PAGE_EXECUTE_READWRITE, &op)) {
+                BYTE p[7] = { 0xE8, 0, 0, 0, 0, 0x90, 0x90 };
+                *(DWORD*)(p + 1) = (DWORD)(ULONG_PTR)&pmHook - (PM_AT + 5);
+                memcpy((void*)PM_AT, p, 7);
+                VirtualProtect((void*)PM_AT, 7, op, &op);
+                FlushInstructionCache(GetCurrentProcess(), (void*)PM_AT, 7);
+                ok = true;
+            }
+            resumeAll(fz, nf);
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) { ok = false; }
+    logf("fetch: the scene list walk asks memory ahead of itself; meshes of units that share a pose %s ([Engine] FetchAhead = 0 turns both off).",
+         ok ? "are fetched together" : "are left as they were (0x4799C6 differs)");
+}
+static void pwReport5(LONG frames) {                          // every 5 s, with the budget line
+    static LONG64 ls = 0, lw = 0; static LONG ln = 0;
+    LONG64 s = rd64(&g_pwScanTicks), w = rd64(&g_pwWaitRepT); LONG n = g_pwScanSteps;
+    LONG64 ds = s - ls, dw = w - lw; LONG dn = n - ln; ls = s; lw = w; ln = n;
+    if (!o_custRender || frames <= 0 || ds < 0 || dw < 0) return;
+    double q = g_pqpf.QuadPart ? 1000.0 / (double)g_pqpf.QuadPart / (double)frames : 0.0;
+    char a[16], b[16]; sprintf_s(a, "%.2f", ds * q); sprintf_s(b, "%.2f", dw * q);
+    logf("pose-warm2: a frame - %d scene list entries walked in %s ms, %s ms waited for the workers.", (int)(dn / frames), a, b);
+}
 static void installPoseWarm2() {
     __try {
         g_pwBoxOk = *(DWORD*)0x00BEA9B8 != 0 && *(DWORD*)(0x00BEA9B8 + 0x54) == 0x00574FC0 && *(DWORD*)(0x00BEABC8 + 0x54) == 0x00574FC0 &&
@@ -363,6 +467,7 @@ static void installPoseWarm2() {
     g_pwJobs = (PwJob*)VirtualAlloc(NULL, PW_MAXJOBS * sizeof(PwJob), MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     g_pwTab = (PwEnt*)VirtualAlloc(NULL, PW_TAB * sizeof(PwEnt), MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     g_pwSeen = (PwSeen*)VirtualAlloc(NULL, PW_SEEN * sizeof(PwSeen), MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    installPoseMates();
     o_custRender = (tCustRender)makeTrampoline((BYTE*)0x0047177E, 6);
     g_pwSem = CreateSemaphoreA(NULL, 0, 1 << 20, NULL);
     if (!g_pwJobs || !g_pwTab || !g_pwSeen || !o_custRender || !g_pwSem) { logf("pose-warm2: alloc failed - OFF."); return; }

@@ -96,6 +96,6 @@ int main(int c, char** v) {
         for (int i = 0; i < g_mgPendCount; ++i) { MgEnt& e = g_mgE[g_mgPend[i]]; DWORD F = e.fxinfo; int m = (F - P(fxi)) / 0x40; e.state = MG_READY; e.B = (WORD)mB[m]; e.K = (WORD)(100 / mB[m] < 8 ? 100 / mB[m] : 8); e.vb0 = vbo[m][7]; e.ib0 = ibo[m][5]; e.V = 300; e.P = 400; } g_mgPendCount = 0;
         if (fr == 10 || fr == 40) { for (int p = 0; p < 2; ++p) printf("pictures up to %d, %s: %ld meshes in %ld draws, %ld %% shared\n", fr, p ? "visible picture" : "shadow pass    ", g_meshes[p], g_draws[p], g_shared[p] * 100 / g_meshes[p]); memset(g_draws, 0, sizeof(g_draws)); memset(g_meshes, 0, sizeof(g_meshes)); memset(g_shared, 0, sizeof(g_shared)); }
     }
-    static const char* nm[] = { "not skinned", "CPU", "last", "mesh", "refused", "model", "twin", "effect", "palette", "matrix", "other shader" }; printf("alone:"); for (int i = 0; i < MW_N; ++i) printf(" %s %d,", nm[i], (int)g_mgWhyN[i]);
+    static const char* nm[] = { "not skinned", "CPU", "last", "mesh", "refused", "model", "twin", "effect", "palette", "matrix", "other shader", "table full" }; printf("alone:"); for (int i = 0; i < MW_N; ++i) printf(" %s %d,", nm[i], (int)g_mgWhyN[i]);
     printf("\n%ld meshes, switched off: %s, faults %d, wrong %ld\n", tot, g_mgOff ? g_mgOff : "no", (int)g_mgFaults, g_err); return g_err || g_mgOff;
 }
