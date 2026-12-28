@@ -1,0 +1,20 @@
+1 players: 50900 meshes | before 12 batches, 7427 draws, 337 meshes alone (0 %) | after 12 batches, 7427 draws, 337 alone (0 %)
+1 players + spot lights: 53160 meshes | before 16357 batches, 19708 draws, 11111 meshes alone (20 %) | after 10491 batches, 14818 draws, 7911 alone (14 %)
+2 players: 65578 meshes | before 32805 batches, 34144 draws, 17726 meshes alone (27 %) | after 3721 batches, 10354 draws, 653 alone (0 %)
+2 players + spot lights: 67840 meshes | before 44337 batches, 45157 draws, 31517 meshes alone (46 %) | after 14697 batches, 19279 draws, 10016 alone (14 %)
+3 players: 16646 meshes | before 11140 batches, 11867 draws, 8388 meshes alone (50 %) | after 5021 batches, 5978 draws, 1748 alone (10 %)
+3 players + spot lights: 18907 meshes | before 14668 batches, 15194 draws, 12383 meshes alone (65 %) | after 8600 batches, 9182 draws, 5220 alone (27 %)
+4 players: 39214 meshes | before 29361 batches, 29950 draws, 22878 meshes alone (58 %) | after 8538 batches, 10077 draws, 1510 alone (3 %)
+4 players + spot lights: 41475 meshes | before 34318 batches, 34738 draws, 29271 meshes alone (70 %) | after 15385 batches, 16263 draws, 8236 alone (19 %)
+5 players: 53892 meshes | before 43011 batches, 43475 draws, 35044 meshes alone (65 %) | after 11058 batches, 13060 draws, 1523 alone (2 %)
+5 players + spot lights: 56152 meshes | before 48408 batches, 48696 draws, 42469 meshes alone (75 %) | after 19169 batches, 20827 draws, 10742 alone (19 %)
+6 players: 76464 meshes | before 63861 batches, 64236 draws, 53924 meshes alone (70 %) | after 12520 batches, 15874 draws, 1289 alone (1 %)
+6 players + spot lights: 7184 meshes | before 6379 batches, 6604 draws, 6081 meshes alone (84 %) | after 5454 batches, 5687 draws, 4596 alone (63 %)
+7 players: 27492 meshes | before 23587 batches, 23914 draws, 20827 meshes alone (75 %) | after 11855 batches, 12324 draws, 5108 alone (18 %)
+7 players + spot lights: 29754 meshes | before 26817 batches, 27062 draws, 24677 meshes alone (82 %) | after 16512 batches, 16859 draws, 10557 alone (35 %)
+8 players: 42168 meshes | before 36834 batches, 37117 draws, 32643 meshes alone (77 %) | after 15199 batches, 16022 draws, 5043 alone (11 %)
+8 players + spot lights: 44430 meshes | before 40567 batches, 40771 draws, 37456 meshes alone (84 %) | after 22562 batches, 22944 draws, 13054 alone (29 %)
+384 lists, 1367416 meshes, wrong: 0 | runs left as they were (too many kinds) 0 | sort 54.6 ns a mesh, grouping 61.1 ns a mesh
+100 colours in one model: left as it was
+effect table: 300 effects, lost 0 (the old table: 127)
+colour hold: 2087890 calls, 1088072 waited, outside the limits 0

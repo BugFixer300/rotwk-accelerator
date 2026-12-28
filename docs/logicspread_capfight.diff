@@ -1,0 +1,161 @@
+diff -ruN ../bfme2-accelerator-diag2/changelog_accelerator.txt ./changelog_accelerator.txt
+--- ../bfme2-accelerator-diag2/changelog_accelerator.txt	2026-12-15 19:56:35.861657460 +0100
++++ ./changelog_accelerator.txt	2026-12-15 20:47:24.196214194 +0100
+@@ -3,6 +3,18 @@
+ Build 222, December 14, 2026
+ ==================================================================
+ 
++[Hitch fix + LogicSpread test build, 15 December 2026]
++
++Not a release: the hitch fix tree plus LogicSpread support for the CapFight / OwnP3 game.dat.
++
++* aotr_footprint.inc: window 0062E95E also accepts hash 2BB4E1F5 (the jump at 0062EA24 to 00F0B000:
++  the same three loads plus a prefetch). Kept in MANUAL_VARIANTS of gen_footprint.py.
++  [Engine] LogicSpread stays 0 by default (gliding, build 152).
++* Still off on that game.dat: exitfix (window 006A9A89 changed, not judged).
++* logicslicer_test.cpp: 12 calls per step (60 fps game.dat), %I64d; its test of the unused paced
++  mode runs only on request. 19,200 steps with 12 calls: 0 differ from the stock order.
++* The DLL itself NOT compiled here.
++
+ [Hitch fix test build, 15 December 2026]
+ 
+ Not a release: the diagnostic tree with two new parts, from the Old Brown Lands logs.
+diff -ruN ../bfme2-accelerator-diag2/packaging/bfme2_accel.default.ini ./packaging/bfme2_accel.default.ini
+--- ../bfme2-accelerator-diag2/packaging/bfme2_accel.default.ini	2026-12-15 19:52:09.264177791 +0100
++++ ./packaging/bfme2_accel.default.ini	2026-12-15 20:47:24.196214194 +0100
+@@ -612,7 +612,7 @@
+ ; between the step's updates, the updates themselves unchanged. It evened out heavy frames a little, but a picture
+ ; could show units already moved while their animation had not been updated yet: in big battles units and heroes
+ ; glided. 0 (default) = one engine call per frame, as the game does it. 1 = spread. With TestKeys = 1 Pause/Break switches it
+-; live in a match.
++; live in a match. Since 15 December 2026 it also works with the CapFight / OwnP3 game.dat.
+ LogicSpread = 0
+ 
+ ; Any number of factions with a working AI. A computer player only plays if the map carries
+diff -ruN ../bfme2-accelerator-diag2/README_LOGICSPREAD.txt ./README_LOGICSPREAD.txt
+--- ../bfme2-accelerator-diag2/README_LOGICSPREAD.txt	1970-01-01 01:00:00.000000000 +0100
++++ ./README_LOGICSPREAD.txt	2026-12-15 20:47:24.212214402 +0100
+@@ -0,0 +1,32 @@
++BFME2 Accelerator - HITCH FIX + LOGICSPREAD test build, 15 December 2026
++=======================================================================
++
++Everything of the hitch fix build (README_HITCHFIX.txt: build, install, save test), plus:
++LogicSpread now works with your CapFight game.dat, with or without the Theoden layer.
++Not compiled here (needs VS2022) and not yet run in the game.
++
++What it does
++------------
++The game does one large piece of logic work five times a second. LogicSpread draws pictures
++between the parts of that work, so it is shared by 6 pictures. Nothing is computed differently
++or in another order. It does not raise the average fps; it makes heavy moments more even.
++
++Switching it on
++---------------
++bfme2_accel.ini, section [Engine]:   LogicSpread = 1
++It is OFF unless you do that. In November units and heroes glided in big battles with it on
++(build 152). ShadowHalfRate = 0 cured a different gliding problem, so this one may still be there.
++For a direct comparison also set TestKeys = 1: Pause/Break then switches LogicSpread in a match.
++
++Test
++----
++1. LogicSpread = 1, TestKeys = 1, skirmish, 7 AI. Wait for a big battle.
++2. Look at walking units and heroes: do they glide? Press Pause/Break, compare, press again.
++3. If they glide: LogicSpread = 0, and tell me.
++
++Check in accelerator\bfme2_accel.log
++------------------------------------
++"467 of 468 places match a verified game.dat; changed: 006A9A89"  (was 466, with 0062E95E)
++"parts: OFF because this game.dat changed code they depend on ...: exitfix."  (no logicspread)
++"logicspread: v26 - ... On once one step has been measured"
++"order self-check: ... 0 out of sequence"   (diagnostic build)
+diff -ruN ../bfme2-accelerator-diag2/src/aotr_footprint.inc ./src/aotr_footprint.inc
+--- ../bfme2-accelerator-diag2/src/aotr_footprint.inc	2026-12-10 18:28:10.000000000 +0100
++++ ./src/aotr_footprint.inc	2026-12-15 20:44:41.046108622 +0100
+@@ -199,7 +199,7 @@
+     { 0x0062E4C8,   101,  11,  1,   169 },
+     { 0x0062E57A,   110,  11,  1,   170 },
+     { 0x0062E677,   110,  11,  1,   171 },
+-    { 0x0062E95E,   262,  11,  2,   172 },
++    { 0x0062E95E,   262,  11,  3,   484 },
+     { 0x0062EABF,   102,  11,  1,   174 },
+     { 0x0062EB31,   131,  11,  1,   175 },
+     { 0x0062EE25,    96,  11,  1,   176 },
+@@ -569,6 +569,8 @@
+     0x8945C720, 0xD25DA4A0, 0xE6A5C35E, 0x8A56FE11, 0xE2C9E904, 0xDBBDDDDC, 0x1325150C, 0x0523A384,
+     0x69F3325C, 0xDAA436E9, 0xDA2980D2, 0xC23960D8, 0x4BE8948C, 0x21AFC92D, 0xD9BB5C40, 0x5DBC525A,
+     0x3EF9DB41, 0x03F4B220, 0xA6CFEC0D, 0x5C53EB59,
++    // window 0062E95E again, with the variant of MANUAL_VARIANTS in gen_footprint.py (OwnP3)
++    0x978FA3E0, 0x2B5ABDFE, 0x2BB4E1F5,
+ };
+ // each part: the groups whose windows must all match (its own file, the files it uses, and core)
+ struct FpPart { const char* name; unsigned __int64 need; };
+diff -ruN ../bfme2-accelerator-diag2/src/gen_footprint.py ./src/gen_footprint.py
+--- ../bfme2-accelerator-diag2/src/gen_footprint.py	2026-12-10 18:28:10.000000000 +0100
++++ ./src/gen_footprint.py	2026-12-15 20:43:45.867397903 +0100
+@@ -19,6 +19,11 @@
+ 
+ WIN_BEFORE, WIN_AFTER = 32, 64
+ MAX_VARIANTS = 12
++# (group, hash) of windows judged by hand, for a game.dat that is not among the references as a whole.
++# 2BB4E1F5: OwnP3 (CapFight etc.): 0062EA24 "mov eax,[edi]; mov ecx,[ebp-1C]; mov ebx,[eax+ecx*4]" is a jump to 00F0B000,
++# which does the same three loads from edi and [ebp-1C], prefetches two later modules and goes back to 0062EA2C.
++# LogicSpread enters at 0062EA24 with both set. (That game.dat's other changed window, 006A9A69 of exitfix, is NOT judged.)
++MANUAL_VARIANTS = {('aotr_logicspread.inc', 0x2BB4E1F5): 0x0062E95E}
+ 
+ def load_pe(path):
+     d = open(path, 'rb').read()
+@@ -235,6 +240,7 @@
+                     h = fnv(b)
+                     if h not in hs: hs.append(h)
+                 if len(hs) > MAX_VARIANTS: hs = hs[:MAX_VARIANTS]
++                hs += [h for (mg, h), va in MANUAL_VARIANTS.items() if mg == g and va == s and h not in hs]
+                 ranges.append((s, n, gi, hs))
+                 s += n
+ 
+diff -ruN ../bfme2-accelerator-diag2/src/logicslicer_test.cpp ./src/logicslicer_test.cpp
+--- ../bfme2-accelerator-diag2/src/logicslicer_test.cpp	2026-12-10 18:28:10.000000000 +0100
++++ ./src/logicslicer_test.cpp	2026-12-15 20:45:23.149651441 +0100
+@@ -80,8 +80,9 @@
+     if (g_lsInDriver) g_paceSeq.push_back((int)n);
+     body(self, n);
+ }
++static DWORD g_frames = 6;                        // engine calls per step: 6 (30 fps game.dat) or 12 (60 fps: calls 7-12 do the pre-work, destroy list and tail only)
+ static void engineStep(DWORD self, int pattern) {                                  // the dispatcher: one step's calls
+-    DWORD lastN = pattern == 2 ? 2 + rnd() % 4 : 6;                                    // pattern 2: the engine abandons the step early (robustness only)
++    DWORD lastN = pattern == 2 ? 2 + rnd() % 4 : g_frames;                                    // pattern 2: the engine abandons the step early (robustness only)
+     for (DWORD n = 1; n <= lastN; ++n) {
+         lsFrameBegin();
+         unsigned long long t0 = g_fakeTsc;
+@@ -145,6 +146,7 @@
+ 
+ int main(int argc, char** argv) {
+     if (argc > 1) g_rng = (unsigned)atoi(argv[1]);
++    if (argc > 3) g_frames = (DWORD)atoi(argv[3]);                                // seed, pattern, frames per step
+     DWORD self = (DWORD)(ULONG_PTR)g_fakeLogic;
+     g_subGlob[0] = 1; g_lsInstalled = 1; g_lsMinTicks = 1000;                     // the model's clock is in arbitrary units
+     long steps = 0, bad = 0, sliced = 0; long long mods = 0;
+@@ -161,7 +163,7 @@
+             // (run the reference on a copy of the slicer state that declines everything)
+             LONG on = g_lsOn; g_lsOn = 0; g_ops.clear(); g_vecPending = 0;
+             { LONG inst = g_lsInstalled; g_lsInstalled = 0;                          // reference run: driver off, no measuring
+-              for (DWORD n = 1; n <= 6; ++n) { g_lsOn = 0; if (n == 1) { /* lsDrive would flip g_lsOn at n==1: bypass the driver entirely */ } body(self, n); }
++              for (DWORD n = 1; n <= g_frames; ++n) { g_lsOn = 0; if (n == 1) { /* lsDrive would flip g_lsOn at n==1: bypass the driver entirely */ } body(self, n); }
+               g_lsInstalled = inst; }
+             std::vector<Op> ref = g_ops;
+             g_rng = savedRng; *(DWORD*)(g_fakeLogic + 0x40) = savedFrame; g_lsWant = wantSaved; g_lsOn = on;
+@@ -183,13 +185,13 @@
+         }
+         if (!(rnd() % 6)) { *(DWORD*)(g_fakeLogic + 0x40) = 0; }                       // a new match: the frame counter starts over
+     }
+-    {   // the renderer asking twice and three times as often as the simulation may advance
++    if (argc > 4) {   // lsDrivePaced is not called by anything any more (LogicHz lives in aotr_logicrate.inc), so this part fails: only on request
+         for (int k = 0; k < 4; ++k) { g_count[k] = 40 + (int)(rnd() % 60);
+             g_listMem[k][1] = 0x1000 + 4 * g_count[k]; }      // the buffer has to match the count
+         bad += pacedTest(self, 1200, 2);
+         bad += pacedTest(self, 1200, 3);
+     }
+-    printf("seed %u: %ld steps (%ld driven by the slicer), %lld module updates, steps that differ from the stock order: %ld | leaves in a list %d, before the n5 block %d, catch-ups %d, odd %d, order self-check %d/%d bad\n",
++    printf("seed %u: %ld steps (%ld driven by the slicer), %I64d module updates, steps that differ from the stock order: %ld | leaves in a list %d, before the n5 block %d, catch-ups %d, odd %d, order self-check %d/%d bad\n",
+            argc > 1 ? (unsigned)atoi(argv[1]) : 777u, steps, sliced, mods, bad, (int)g_lsPausesList, (int)g_lsPausesBlock, (int)g_lsCatchUp, (int)g_lsOdd, (int)g_lsSeqBad, (int)g_lsSeqChecked);
+     return bad ? 1 : 0;
+ }

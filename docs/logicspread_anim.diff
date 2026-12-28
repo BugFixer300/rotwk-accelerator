@@ -1,0 +1,137 @@
+--- a/src/logicslicer_test.cpp
++++ b/src/logicslicer_test.cpp
+@@ -80,17 +80,32 @@
+     if (g_lsInDriver) g_paceSeq.push_back((int)n);
+     body(self, n);
+ }
++// The client side: after each engine frame the drawables are updated; only after frame 1 are the latched model conditions
++// applied (0x63252F). At that moment nothing but U1 of the step may have run since the step began, or the new step's
++// conditions are shown with the old step's movement.
++static long g_early = 0, g_earlySteps = 0, g_lateSteps = 0;
++static unsigned long long g_heavy[2];             // longest frame / step cost, summed (evenness)
+ static DWORD g_frames = 6;                        // engine calls per step: 6 (30 fps game.dat) or 12 (60 fps: calls 7-12 do the pre-work, destroy list and tail only)
+ static void engineStep(DWORD self, int pattern) {                                  // the dispatcher: one step's calls
+     DWORD lastN = pattern == 2 ? 2 + rnd() % 4 : g_frames;                                    // pattern 2: the engine abandons the step early (robustness only)
++    unsigned long long worst = 0, total = 0;
+     for (DWORD n = 1; n <= lastN; ++n) {
++        size_t opsBefore = g_ops.size();
+         lsFrameBegin();
+         unsigned long long t0 = g_fakeTsc;
+         modelUpdate(self, NULL, n);
+         lsFrameDone(n, g_fakeTsc - t0);
++        { unsigned long long d = g_fakeTsc - t0; total += d; if (d > worst) worst = d; }
++        if (n == 1) {                                                              // the client update that applies the conditions
++            size_t i = opsBefore; while (i < g_ops.size() && g_ops[i].kind != OP_TAIL1) ++i;      // up to the end of this step's U1
++            long e = 0; for (++i; i < g_ops.size(); ++i) if (g_ops[i].kind == OP_MODULE || g_ops[i].kind == OP_N2) ++e;
++            g_early += e; if (e) ++g_earlySteps;
++        }
++        if (n == 6 && g_lsStepDriven && g_lsNext <= 6) ++g_lateSteps;             // work left over for the next step's frame 1
+         if (pattern == 1 && (n & 1)) continue;                                     // two engine calls per render frame
+         g_fakeTsc += 20000 + rnd() % 5000;                                         // the rest of the frame
+     }
++    if (g_lsStepDriven) { g_heavy[0] += worst; g_heavy[1] += total; }
+ }
+ // ---- pacing: the renderer runs faster than the simulation
+ // The engine asks for an update once per RENDERED frame. Here it is made to ask at twice and three times the rate
+@@ -147,6 +162,7 @@
+ int main(int argc, char** argv) {
+     if (argc > 1) g_rng = (unsigned)atoi(argv[1]);
+     if (argc > 3) g_frames = (DWORD)atoi(argv[3]);                                // seed, pattern, frames per step
++    if (argc > 5) g_lsSync = atoi(argv[5]);                                       // 0 = the v26 schedule (the control: it must show early modules)
+     DWORD self = (DWORD)(ULONG_PTR)g_fakeLogic;
+     g_subGlob[0] = 1; g_lsInstalled = 1; g_lsMinTicks = 1000;                     // the model's clock is in arbitrary units
+     long steps = 0, bad = 0, sliced = 0; long long mods = 0;
+@@ -185,7 +201,7 @@
+         }
+         if (!(rnd() % 6)) { *(DWORD*)(g_fakeLogic + 0x40) = 0; }                       // a new match: the frame counter starts over
+     }
+-    if (argc > 4) {   // lsDrivePaced is not called by anything any more (LogicHz lives in aotr_logicrate.inc), so this part fails: only on request
++    if (argc > 4 && atoi(argv[4])) {   // lsDrivePaced is not called by anything any more (LogicHz lives in aotr_logicrate.inc), so this part fails: only on request
+         for (int k = 0; k < 4; ++k) { g_count[k] = 40 + (int)(rnd() % 60);
+             g_listMem[k][1] = 0x1000 + 4 * g_count[k]; }      // the buffer has to match the count
+         bad += pacedTest(self, 1200, 2);
+@@ -193,5 +209,8 @@
+     }
+     printf("seed %u: %ld steps (%ld driven by the slicer), %I64d module updates, steps that differ from the stock order: %ld | leaves in a list %d, before the n5 block %d, catch-ups %d, odd %d, order self-check %d/%d bad\n",
+            argc > 1 ? (unsigned)atoi(argv[1]) : 777u, steps, sliced, mods, bad, (int)g_lsPausesList, (int)g_lsPausesBlock, (int)g_lsCatchUp, (int)g_lsOdd, (int)g_lsSeqBad, (int)g_lsSeqChecked);
++    printf("client, sync %d: modules run before the conditions are applied: %ld, in %ld steps | steps with work left after frame 6: %ld | longest frame %d%% of the step\n",
++           (int)g_lsSync, g_early, g_earlySteps, g_lateSteps, g_heavy[1] ? (int)(g_heavy[0] * 100 / g_heavy[1]) : 0);
++    if (g_lsSync && (g_early || g_lateSteps)) return 1;
+     return bad ? 1 : 0;
+ }
+--- a/src/aotr_logicspread.inc
++++ b/src/aotr_logicspread.inc
+@@ -29,6 +29,16 @@
+ // the list-half boundaries. Off (Pause/Break at the next step, or AOTR_LOGICSPREAD=0): the same stubs apply the
+ // engine's rules and the driver declines every call.
+ 
++// v27, animation kept with the movement. The client shows a logic step one step late: U1 copies every drawable's two
++// position endpoints (0x62E8FD..0x62E933 -> 0x674B1F, only at n == 1), the drawing blends between them by n / max
++// ([0xDE4324]+0x3C). The model conditions (walking, standing, attacking...) that modules set are latched at
++// drawable+0x2A4/+0x2F0 and applied by the drawable update 0x675996 only while 0x63252F answers "first sub-frame"
++// (n == 1 from 30 fps up), which is the client update right after engine frame 1; animation progress (object+0x288)
++// is sampled at 0x4B51F4 / 0x4B6BE6 on the same condition. v26 went on into U2, U3... inside frame 1, so the modules
++// that fitted had their NEW conditions applied to the OLD step's movement: units stood while still moving, or walked
++// on the spot, for a whole step. Now frame 1 runs U1 and nothing else (as in the stock schedule); U2..U6 are
++// spread over frames 2..6, all of which lie between two such client updates. The order of the logic is untouched.
++static LONG g_lsSync = 1;                          // 1 = as described, 0 = v26 ([Engine] LogicSpread = 2, for comparison only)
+ static volatile LONG g_lsWant = 1;                 // requested by the user (Pause key / env)
+ static volatile LONG g_lsInstalled = 0, g_lsToggles = 0;
+ static LONG  g_lsOn = 0;                           // in effect for the current step (decided at the engine's n == 1)
+@@ -130,7 +140,7 @@
+ }
+ static void lsStepClosed() {                                           // the step's measured cost, for the next step's budgets
+     if (g_lsStepDriven && g_lsFrameTicks[6]) {                          // timing only - nothing here can change what the logic does
+-        ULONG64 m = (g_lsFrameTicks[1] + g_lsFrameTicks[2] + g_lsFrameTicks[3] + g_lsFrameTicks[4] + g_lsFrameTicks[5]) / 5, l = g_lsFrameTicks[6];
++        ULONG64 m = ((g_lsSync ? 0 : g_lsFrameTicks[1]) + g_lsFrameTicks[2] + g_lsFrameTicks[3] + g_lsFrameTicks[4] + g_lsFrameTicks[5]) / (g_lsSync ? 4 : 5), l = g_lsFrameTicks[6];
+         if (l * 100 < m * 92) { if (g_lsFactor > 700) g_lsFactor -= 4; } else if (l * 100 > m * 104) { if (g_lsFactor < 1100) g_lsFactor += 8; }   // quicker to back off: a heavy last frame is the worse error
+     }
+     for (int i = 0; i < 8; ++i) g_lsFrameTicks[i] = 0;
+@@ -205,8 +215,12 @@
+     if (ne == 1) { g_lsSteps++; g_lsStepDriven = 1; }
+     g_lsEngineN = (LONG)ne; g_lsT0 = t0;
+     g_lsBudget = ne == 6 ? 0 : g_lsTotalEma * (ULONG64)g_lsFactor / 6000;   // frames 1-5: a tuned sixth of the step; frame 6 takes what is left
++    if (g_lsSync && ne != 6) {                                          // frames 2-5: a tuned fifth of what frame 1 (U1 alone) leaves
++        ULONG64 u1 = g_lsFrameTicks[1], rest = g_lsTotalEma > u1 ? g_lsTotalEma - u1 : 0;
++        g_lsBudget = rest * (ULONG64)g_lsFactor / 5000; if (!g_lsBudget) g_lsBudget = 1;      // (0 would mean "no limit")
++    }
+     if (ne == 1) { g_lsNext = 1; g_lsPaused = 0; lsRunLogical(self, 1); g_lsStepFrame = *(DWORD*)(ULONG_PTR)(self + 0x40); }   // U1 (it advances the frame counter)
+-    while (g_lsNext <= 6) {
++    while (g_lsNext <= 6 && !(g_lsSync && ne == 1)) {
+         if (!g_lsPaused && ne != 6 && lsOverBudget()) break;            // the next logical call starts in the next frame
+         lsRunLogical(self, g_lsNext);
+         if (g_lsPaused) break;
+@@ -388,10 +402,10 @@
+     } __except (EXCEPTION_EXECUTE_HANDLER) { ok = false; }
+     if (!ok) { logf("logicspread: GameLogic::update differs from the analysed build - OFF (engine schedule untouched)."); return; }
+     if (!g_subGlob[0]) { logf("logicspread: the n5 subsystem timers are not installed - OFF."); return; }
+-    // build 152: [Engine] LogicSpread, default 0. With render frames between the logical calls of a step, a picture
++    // [Engine] LogicSpread, default 1 since v27 (15 December 2026); it was 0 from build 152 on, because of v26: with render frames between the logical calls of a step, a picture
+     // could show units already moved by one call while the call that updates their animation had not run yet: in big
+     // battles units and heroes glided (user, 2026-11-27: gone the moment Pause/Break switched it off, back when on).
+-    { char ini[MAX_PATH]; aotrPath(ini, "bfme2_accel.ini"); g_lsWant = GetPrivateProfileIntA("Engine", "LogicSpread", 0, ini) > 0 ? 1 : 0; }
++    { char ini[MAX_PATH]; aotrPath(ini, "bfme2_accel.ini"); int v = (int)GetPrivateProfileIntA("Engine", "LogicSpread", 1, ini); g_lsWant = v > 0 ? 1 : 0; g_lsSync = v == 2 ? 0 : 1; }
+     char env[8]; env[0] = 0;
+     if (GetEnvironmentVariableA("AOTR_LOGICSPREAD", env, sizeof(env))) g_lsWant = env[0] != '0';
+     { char mk[MAX_PATH];                                   // the loader runs elevated, so a marker file is the switch that works
+@@ -418,8 +432,9 @@
+     patchJmp((BYTE*)0x0062E4E8, (void*)&lsStubEntry, 5);
+     resumeAll(fz, nf);
+     g_lsInstalled = 1;
+-    logf("logicspread: v26 - the engine's six logical update calls run unchanged and in order; render frames are placed inside that sequence by measured time (9 sites). %s. %s",
+-         g_lsWant ? "On once one step has been measured ([Engine] LogicSpread = 1)" : "OFF ([Engine] LogicSpread = 0, the default since build 152: it made units glide in big battles)",
++    logf("logicspread: v27, %s - the engine's six logical update calls run unchanged and in order; render frames are placed inside that sequence by measured time (9 sites). %s. %s",
++         g_lsSync ? "animation kept with the movement (frame 1 runs the first call alone)" : "OLD v26 schedule ([Engine] LogicSpread = 2): units can glide",
++         g_lsWant ? (g_lsSync ? "On once one step has been measured ([Engine] LogicSpread = 1, the default)" : "On once one step has been measured ([Engine] LogicSpread = 2)") : "OFF ([Engine] LogicSpread = 0)",
+          testKeysOn() ? "Pause/Break toggles it." : "");
+ }
+ static void lsReport(LONG f) {
+@@ -430,7 +445,7 @@
+     LONG ds = st - lSteps; if (ds < 1) ds = 1;
+     if (k > 0) g_lsMinTicks = (ULONG64)(2.0 / k);
+     char a[24], b[24], c[24], d1[24], d2[24];
+-    sprintf_s(a, "%.1f", (double)g_lsTotalEma * k); sprintf_s(b, "%.1f (x%d.%03d)", (double)(g_lsTotalEma * (ULONG64)g_lsFactor / 6000) * k, (int)(g_lsFactor / 1000), (int)(g_lsFactor % 1000)); sprintf_s(c, "%.1f", (double)g_lsSubsEma * k);
++    sprintf_s(a, "%.1f", (double)g_lsTotalEma * k); sprintf_s(b, "%.1f (x%d.%03d)", (double)(g_lsTotalEma * (ULONG64)g_lsFactor / (g_lsSync ? 5000 : 6000)) * k, (int)(g_lsFactor / 1000), (int)(g_lsFactor % 1000)); sprintf_s(c, "%.1f", (double)g_lsSubsEma * k);
+     sprintf_s(d1, "%.1f", (double)(pl - lPl) / (double)ds); sprintf_s(d2, "%.2f", (double)(pb - lPb) / (double)ds);
+     char ln[1000]; int q = 0;
+     q += wsprintfA(ln + q, "rt: logic slicer %s | steps sliced %d, engine-schedule %d | step %s ms, frame budget %s ms, n5 block %s ms | leaves per step: in a list %s, before the n5 block %s | logical calls started or resumed per engine frame:",

@@ -1,0 +1,1417 @@
+==================================================================
+BFME2 Accelerator - Changelog
+Build 222, December 14, 2026
+==================================================================
+
+[Merge in the visible picture test build, 27 December 2026]
+
+From the 90-minute wave defence log of 27 December (57 fps median, 13.8-23 fps at 25,000-29,000 meshes).
+
+* MergeViews (aotr_merge.inc), [Engine] MergeViews = 1: the log line "palette too small" stood for up to 11,566 meshes a frame. No
+  palette is too small. MergeDraws only knew the shader wrapper of the shadow map pass (0xBDCB44, made by 0x47D5D5 alone). In every
+  other pass the flush gets the mesh's own shader (0xBE9B84), which was not recognised, so no unit in the visible picture ever shared a
+  draw call since MergeDraws exists. Both are read now.
+* Before anything is merged in the visible picture, 3,000 single draws of that pass have to match the engine's palette byte for byte.
+* What is known of an effect is kept per technique: the shadow technique may have a palette of another size than the visible one.
+* Log: "palette too small", "matrix palette" and "other shader" are counted apart, and the line says how many draws were shared outside
+  the shadow pass.
+* Offline test: tools/merge_view_test/ (the engine's own flush, shader chain, batch test and palette writer from game.dat; 118,696
+  meshes, every bone of every mesh compared, 0 wrong). Visible picture: 0 % shared before, 90 % after; shadow pass 88 % both.
+* Client side only, the simulation is not touched. The frame rate gain is not measured. Not compiled with Visual Studio, not tested in game.
+
+[Merge groups and effect load test build, 24 December 2026]
+
+From the 2-hour battle log of 24 December (57.7 fps average, 25-28 fps at 25,000 meshes).
+
+* MergeGroup (aotr_rlsort_algo.h, aotr_rlsort.inc), [Engine] MergeGroup = 1: only 43-46 % of the unit meshes shared a draw call, at every
+  load. The engine sorts by model only and cuts a batch where house colour, light environment or opacity change, so with several players
+  the colours lie mixed. The meshes of one model are now put in order of those values (first seen first, order inside a group kept).
+  The engine's own comparison 0x549430 still decides, so a wrong guess costs a draw call and never a wrong picture.
+* MergeDraws: what is known of each effect was kept in 256 places by address, and effects pushed each other out. Now 2,048 places, 8 tried.
+* Log, new line "merge: drawn alone, a frame - ...": why a mesh was drawn alone, counted by reason, and what MergeGroup did and cost.
+* MeshParticleColourLoad (aotr_meshpart.inc) = 1: while frames average 25 ms or more, a small colour change of an effect model waits one
+  frame (two at 40 ms or more). In the log one change costs the render thread about 15 us, 1,267 a frame at 23:54:40 = about 18 of 33 ms.
+* MeshParticleShadowLoad (aotr_particles.inc) = 1: effect models cast no shadow while frames average 25 ms or more and 10 s after that.
+* Both effect keys are visible changes during heavy fights only, and can be set to 0. All four are client side, the simulation is not touched.
+* Offline test: tools/merge_group_test/ (the engine's own comparison from game.dat: 384 lists, 1,367,416 meshes, 0 wrong; the colour
+  hold: 2,087,890 calls, 0 outside the limits). The frame rate gain is not measured.
+* Includes TextureBurst, ParticleById and the quit freeze fix below. Not compiled with Visual Studio, not tested in game.
+
+[Texture burst test build, 23 December 2026]
+
+* TextureBurst (aotr_texjobs.inc), [Engine] TextureBurst = -1: the slow first pass of a match (3.26 s in the log of 22 December, 22:46,
+  6 cores / 12 threads) spent about half its time waiting for the render thread, and that thread waited 1.57 s for textures: 6.27 s of
+  D3DX work on 4 workers, one quarter exactly. The next match gave the same picture (9.26 s of work, 2.25 s waited). Extra workers now
+  stand by and are woken only while more textures wait than there are normal workers: 4 + 6 on 12 threads, 2 + 4 on 8, 6 + 6 on 16.
+  A processor with 4 threads gets none. The work itself, its order on one texture and the results are the same. How much of the wait
+  goes away depends on the processor (its threads share cores) and has to be read from the log of a match.
+* TextureCache: with more than 32,768 files on disk every new texture tried twice to open a file that was not there. The table of
+  files now has twice the room and "not in the table" is trusted as long as every file found a place in it. Up to 262,144 files are
+  read at start (was 131,072).
+* Log: "D3DX work on 4 workers + 6 extra ... (textures the extra ones took N, longest queue so far M)".
+* Offline test: tools/texburst_test/ (282,764 steps, each run once and in order; table with 170,000 files, 0 wrong).
+* Includes ParticleById and the quit freeze fix below. Not compiled with Visual Studio, not tested in game.
+
+[Particle effects by number test build, 23 December 2026]
+
+* ParticleById (aotr_particleidx.inc), [Engine] ParticleById = 1: 0x5F530A, "which particle system has number N", walked the manager's
+  whole list for every question. In the log of 22 December, 21:55 (laptop, 3,400 systems, 10 fps) that walk was about half of the client
+  update and 15 % of the game thread; on the desktop's battles of the same evening 1-4 %. The number now leads to the list node through a
+  table kept by the existing hooks (put in, taken out, list cleared) and made again when a saved game changes the numbers (0x5FA9BC).
+  "Not there" is only answered while the table holds as many systems as the list; otherwise the list is walked as before.
+  Replaces 0x5F530A (5 bytes) and the call at 0x5FA9BC. Every 1,024th answer is compared with the engine's search.
+* Log: "particles: found by number - N questions in these 5 s: ...".
+* Offline test: tools/particle_byid_test/ (against the engine's own list code in game.dat: 564,900 questions, 0 different).
+* Includes the quit freeze fix below. Not compiled with Visual Studio, not tested in game.
+
+[Quit freeze test build, 22 December 2026]
+
+* FastExit (aotr_exitlog.inc), [Engine] FastExit = 1: the game could stay frozen after Quit. In both logged cases (diagnostic build)
+  the last line was "ExitProcess(0) from the C runtime"; our DLL detach, normally ~55 ms later, never came. The game's and the C
+  runtime's shutdown are complete by then, so the process is now ended there with TerminateProcess. The script log's exit summary
+  and collected file writes are written first. Log: "exit: ending the process now".
+* The samplers (profiler, long-frame profiler, gs:) no longer hold a thread once the game is quitting. Before, Windows could stop the
+  sampler while it held the game thread, which then never ran again. This is the likely cause, not a proven one.
+* Offline test: tools/exit_test/ (20,000 quits). Not compiled with Visual Studio, not tested in game.
+
+[Resort v3 + shared-draw memory test build, 22 December 2026]
+
+* CollideResort v3 (aotr_resort.inc): nearly every step was refused ("waiting: linked, not in the copy", 20-23 of 25 a report in the logs
+  of 20 December). The unit constructor 0xB6C5F0 never writes the second link of a place (+0x28, +0x3C, ...); v1/v2 read that garbage as
+  a link. Only the first link is looked at now, as the engine does. resort_test.cpp now has new units arriving with such garbage
+  (GARB=1): v2 refused 31 of 35, v3 none; 480 rounds, 0 that differ.
+* MergeDraws (aotr_merge.inc): the multi-copy buffers filled the budget (128 MB) within minutes and were never let go; up to 1,548 models were left
+  alone for the rest of the match. Buffers not used for 1,800 pictures now make room, oldest first, and a model without room asks again
+  after 600 pictures. Log: "dropped N (M of them idle, to make room), no room yet K times". Offline test: tools/merge_room_test/.
+* rt: the MXCSR status flags no longer count as a change of the floating-point modes (log noise, no other effect).
+* merge report: larger buffer for the list of reasons.
+
+[Terrain batch + CollideResort v2 test build, 18 December 2026]
+
+* = accel_terrbatch_build with aotr_resort.inc v2 and resort_test.cpp v2. Log of 18 December (62 min 8P FFA, Old Brown Lands): v1
+  0 wrong, but 7,504 calls put back only 14,698 units and 11,075 calls were refused without a reason; late steps took ~5 ms / 5 s
+  with 0 units put back. 0xB6C7D0 answers 0 (no values written) when the shape's group (+0x14 of its vtable) equals unit + 0xA0
+  and the unit is in the lists: those units are only moved by 0xB6DB30 and the sort pass, never put back. v1 still made the whole
+  copy for them.
+* [Engine] CollideResortBuildAt = 4: the copy is made only after 4 units were really put back in that step; those first ones by the
+  engine-order list walk. 0 = at once (v1).
+* Refusals counted by reason, the first 12 logged as "resort: refused (reason) - axis, entry, node, owner, values, links, list
+  lengths". Cheap link checks before any copy; a copy that fails later leaves the rest of that step to the list walk.
+* rsPlanList: when it failed it left prev / cur of the axis before; the places are always filled in now.
+* 5 s line: copies made and their ms, refusals by reason, places found by the list walk.
+* resort_test: rounds with BuildAt 0 / 1 / 4 / never. Not run here (needs Windows + game.dat); clang -fsyntax-only clean.
+
+[Terrain batch test build, 18 December 2026]
+
+* Based on the collision lists test build (accel_resort_build, CollideResort untested in game).
+* New aotr_terrbatch.inc, [Engine] TerrainBatch = 1, TerrainBatchPatches = 1. Log of 18 December (8P FFA, Old Brown Lands,
+  i7-8850H): porters (DozerAIUpdate, vtable 0xC61FA4) took 30-243 ms in one update when they started a building. The building
+  flattens its ground through 0x49172D, cell by cell, and after every lowered cell 0x491772 calls the terrain visual's +0x224
+  (0x4E0B69): all height-lit vertices of the map lit again (0x467BF9 -> 0x4D4297 -> 0x46ACD7) and every ground patch let go
+  (0x511C06, under the DX8 lock). Each refresh recomputes everything from the height map; only the last one can be seen.
+* Now 0x491772 notes the visual and the cell; one refresh runs at the end of the logic update (phLogic) and before the client
+  update (phClient), so no picture is drawn before it. TerrainBatchPatches: in that refresh only the patches within 3 cells of
+  a lowered cell let go of their objects (checked: every patch is built from the visual's own height map, else whole refresh).
+* Off by itself when the five functions differ (CRC), the visual's +0x224 is not 0x4E0B69, the argument is not 0, or the
+  phase timers are not installed. Log: "terrain batch: ON", every 5 s "terrain batch: last 5 s - N lowered cells, M refreshes".
+* clang -fsyntax-only of the whole DLL: no errors. Not yet built with VS2022, not yet run in the game.
+
+
+[Collision lists test build, 18 December 2026]
+
+* Based on accel_battle_build_v2 as committed to the repository (aa0ee0f).
+* New aotr_resort.inc, [Engine] CollideResort = 1 (0 = the game's code), CollideResortMin = 24. The 95-104 ms step when an army
+  dies: about 1,300 units are put back into the sorted axis lists of the collision manager in one step (0xB6D8A0), each one by
+  walking the list from its head (capture S3 of 17 December: 33 of 54 samples in that walk, 17 in the meetings it starts).
+  When 24 or more units wait, the walked axes are copied into arrays; the place is found by binary search, the units whose span
+  holds the start by looking back only as far as the ordinary spans reach (the longest few are tested by value). Links,
+  meetings and their order are the engine's; the meetings are the engine's own function, the next ones fetched ahead.
+  After the waiting units the engine's code goes on at 0xB6DB28.
+* Self-checks: every 16th place against a walk of the copy, every 256th against a walk of the engine's own list; a difference
+  switches it off for the session and that step finishes the engine's way.
+* resort_test.cpp / resort_stub.cpp: 480 rounds of 1 to 1,300 units against the game's own 0xB6D8A0, with 2 and 3 axes, equal
+  values, units that end and a waiting change of axes: 0 differences. On the test laptop the places are found about 3-4 times
+  faster; the meetings and the leaving of the lists take what they took before. Not yet run in the game.
+
+
+[Battle steps test build v2, 17 December 2026]
+
+* First run in the game (Ryzen 7 9850X3D, 3,800 command points of orcs): all five on, 0 differences, but CollideLeave left out no search at all
+  ("0 pairs not searched" with 703,539 searches for pairs that were not in the table). It took the manager's number of axes to be 3, as its
+  constructor sets it; 0x62CF7C makes it 2 in a match, and the guard for that case searched every pair. The number is read now, and while a
+  change of it waits for the rebuild (+0xC06C) every pair is searched. step_test runs with 2 and 3 axes and with a waiting change.
+
+
+[Battle steps test build, 17 December 2026]
+
+* New aotr_step.inc: the long logic steps of the 3,800 command point orc battle (82 and 104 ms at 2:15, 45 ms at 2:12, 51 ms at 2:25) and the
+  ten seconds in which the contacts took 15 ms a step instead of 5. Five switches in [Engine], all 1 without the line, 0 = the game's code:
+  CollideLeave  0xB6D4A0. A unit that moves or dies is taken out of the collision lists. Only pairs that overlap on every axis can be in the
+                contact table; the others (697,021 in the five seconds in which the army died) are no longer searched there, and the
+                neighbours in the lists are fetched ahead.
+  HurtVoice     The query at 0x67B724. Every wounded unit marks the units of its kind near it, so that they do not cry out as well. No list in
+                the heap and no virtual calls for it any more. 15 of the 25 samples of the 45 ms step were in that query.
+  OrphanWalk    0xED3F40, the 60 fps game.dat's own fix: each destroyed object goes through all objects. The next ones are fetched ahead.
+                11 of the 31 samples of the 51 ms step.
+  CellCount     0x6EDEC9 from 0x874C82 and 0x874DAC. The crowd around a pushed unit is counted at nine overlapping places; each cell once now.
+  TurnMemo      0xAD22F0. fsin and fcos of a unit's angle are kept (80 bits, per angle and FPU mode).
+* Each one compares itself with the game's code while playing (OrphanWalk excepted: it has no second result to compare) and switches itself off
+  at the first difference.
+* step_test.cpp / step_stub.cpp: the same input through the game's own functions and these; no difference. Not yet run in the game.
+* The search for paths (0x6F2364, steps of 54 and 80 ms after a mass order) is not changed.
+
+
+[Dynamic buffer test build v2, 17 December 2026]
+
+* First run in the game (Ryzen 5 9600X): NoOverwriteMirror switched itself off at 15:27:17. Cause: a mirror read from the buffer by the very DISCARD
+  lock that then left the rest of it undefined was not marked so (rtBufLock: pad = 1 only for mirrors that existed before). In those five
+  seconds three mirrors were made that way. The mark is set now.
+* A difference drops that one mirror; only the third one switches the feature off for the session.
+* Measured with it off in the same battle: 1.0-1.3 ms a picture to get the render thread out of the way + 0.3-0.8 ms waiting; with it on 0 and 0.
+
+
+[Dynamic buffer test build, 16 December 2026]
+
+* New aotr_noovmir.inc, [Engine] NoOverwriteMirror = 1 (0 = as before). NOOVERWRITE locks of dynamic buffers get the buffer's mirror itself and are
+  queued at the unlock. In the orc battle 4.4 % of the game thread waited for the queue at 0x538780 and 2.7 % was at 0x53A4E0 / 0x53A5E0
+  inside ntdll (most likely the render thread's lock, taken twice for each of ~110 particle locks a picture).
+* Unlike NoOverwriteAppend / Ring / DynIB (builds 186-193) the game sees the whole buffer, so reads outside the locked range are right, and no
+  lock is left for the wait to move to. Every 64th lock is checked; a difference switches it off.
+* noovmir_test.cpp: 449,892 random locks, 28,429 draws, 1.8 million reads anywhere in the buffers: 0 wrong. Not yet run in the game.
+
+
+[Contact test build, 16 December 2026]
+
+* New aotr_contact.inc, [Engine] CollideFast = 1 (0 = as before). The walk through all touching pairs (0xB6D060) was 64 % of the logic time in the
+  3,800 point orc battle. The modules of an object that handle contacts are kept in a list instead of asking every module for every pair; the
+  trample module's level test is done directly; memory of the next pairs is fetched ahead. Same calls in the same order.
+* Every 512th contact is checked against the engine; a difference switches it off. Log line "contacts: fast pairs" with ms per step.
+* contact_test.cpp: 60 random battles next to the game's own code, 66.9 million words of calls compared: 0 differences. Not yet run in the game.
+
+[Water reflection test build, 16 December 2026]
+
+* New aotr_reflect.inc, [Engine] ReflectionCull = 1 (0 = as before). With Water at High or Ultra High the display draw renders the whole scene a
+  second time, mirrored (0x47F1AC, inside the client update), while water is on screen: about 4.4 of 37 ms a picture in the 3,800 point orc
+  battle. The side planes of the mirror camera are now moved in to the water's rectangle on screen plus ReflectionMargin (10 %) for the waves,
+  so the engine's own culling leaves out what the water cannot show. Same picture; no gain where water fills the screen.
+* ReflectionHalfRate (default 0): below ReflectionHalfRateFps (40) the reflection is drawn every second picture while the camera stands still.
+  Units' reflections are then one picture late. Not tested.
+* Every 32nd reflection is drawn whole to compare: line "water reflection: last 5 s ..." every 5 s shows the ms of both.
+* reflect_test.cpp: 200,000 random views with frustums made by the game's own code, 3.5 million mirrored points: 0 wrongly cut.
+* Game test 16:52-16:56 (3,800 point orc battle, diag): water looked right, 0 "no match". In the clash 2.0 of 33.1 ms a picture saved on average
+  (about 30 -> 32 fps), 0.2 ms with the battle in the water's rectangle, up to 4.3 ms with it outside (about 28 -> 32 fps).
+* After that test: the "% of the screen" in the 5 s line was too high when some pictures had nothing to cut (line only).
+* Fixed: the 5 s line of the target search v2 printed wrong numbers after "yes" (the log cannot print decimals). Only the line was wrong.
+
+
+[Target search test build v2, 16 December 2026]
+
+* First game test of TargetAskLast (Old Brown Lands, 3 brutal AI): same targets (18 checks, 0 wrong), but the question was still asked for 70 %
+  of the objects, not the few expected. While no target with a spot to attack it from (0x6FB754) is known the engine looks at every object.
+  Now that spot is asked first for objects that are not better than the best so far, while it saves more time than it costs (timed).
+* The 5 s line also shows how many answers were yes and the time of both questions. Test: 400,000 searches, 0 different targets.
+
+
+[Target search test build, 16 December 2026]
+
+* New aotr_target.inc, [Engine] TargetAskLast = 1 (0 = as before). Target choice 0x7006D7: a hunting unit (every 3 s) goes through every object
+  of the map; the last and dearest filter, 0x660CA4 "can I attack it", was asked for all that passed the others (78 % of the samples inside the
+  search, 7 AI, 1 h). It is now asked in the comparison, only for an object that can still become the target. Same target.
+  Every 256th map search is checked (lists, logic random numbers); a difference switches it off.
+* target_test.cpp runs the game's own 0x7006D7 and filter code next to the changed one: 400,000 searches, 0 different targets; with 400 objects
+  passing the list the question is asked 7-39 times instead of 310. Three deliberate mistakes were found by the test.
+* New line every 5 s: "target search: last 5 s ...".
+
+
+[Catch-up test build, 16 December 2026]
+
+* CatchUp spread over pictures ([Engine] CatchUpMaxLogicMs = 45, 0 = as before; skirmish only, network games unchanged). Up to 10 logic passes ran
+  before one picture after a spell on a big army (165 ms of logic, 210 ms without a picture). Now about 45 ms a picture; the rest is made up
+  in the next pictures (debt made by logic up to 600 ms, stalls still cut at CatchUpMaxDebtMs). Same passes in the same order.
+* The decision moved to aotr_catchup.inc; catchup_test.cpp runs it with the costs of that test: longest picture 241 -> 138 ms, game speed 100 %
+  in both, average fps the same; network games identical to before.
+
+
+[Collision test build, 16 December 2026]
+
+* New aotr_collide.inc, two fixes in the unit collision code (one block of sub-frame 2, LogicSpread cannot divide it).
+  [Engine] CollideIndex = 1: pairs of touching units are found by an index beside the game's table. The table, its order and its free list are
+  the game's own. Every 256th search is also made the game's way; a difference switches the index off.
+  [Engine] CollideNames = 1: the shape test 0xAD2CE0 no longer copies and frees the name of every shape.
+* collide_test.cpp runs the game's own machine code (loaded from game.dat) next to the replacements: 900,000 operations, 2,647 sweeps: 0
+  differences; 60,000 searches 93.1 ms -> 1.6 ms; 400,000 shape pairs: 0 different answers, 1,285,673 name copies -> 0.
+* New line every 5 s: "contacts: direct find - ...".
+
+
+[Spread 2-12 + Unrelenting Sun test build v2, 16 December 2026]
+
+* aotr_logicspread.inc v28.1, bug of v28 fixed: when the first call of a step (commands, spells) cost more than a whole average step, the
+  budget of the other frames became one tick, frames 2-11 ran nothing and everything came in frame 12. Seen with a 3800 CP army: first
+  call 85 ms, five frames with nothing, then one pass of 652 ms. The first call is no longer part of the sum, and a frame that owes work always does some.
+  logicslicer_test.cpp, argument 6 = 1: v28 piled up 276 of 278 such steps, v28.1 8 of 278 (as often as steps without an expensive first call).
+  144,000 steps: 0 differ from the stock order.
+* New line every 5 s in release and diagnostic builds: "logicspread: last 5 s - ...", and "particles: direct find - ..." is printed there too
+  (v1 had both only in a report that neither build contains).
+
+
+[Spread 2-12 + Unrelenting Sun test build, 16 December 2026]
+
+Not a release: the LogicSpread animation test build (v2) plus two changes.
+
+* aotr_logicspread.inc v28: the step is spread over all frames the engine gives it (2-12 at 60 fps), not 2-6.
+  Why: 1 h 7 AI test of 16 December: 14 ms of logic + 14 ms of drawing in five frames in a row, then CatchUp ran 4-6 of those
+  calls in one picture (60-90 ms). The engine's calls 7-12 (pathfinder queue, destroy list, tail) now belong to the sequence
+  and run in order after the module lists, never before the engine asks for them, so a step has exactly the engine's calls
+  also when it makes more (network wait) or fewer. A single-player pause in mid-step keeps the step's place.
+  [Engine] LogicSpread = 1 is this, 3 = v27 (2-6), 2 = v26 (glides), 0 = off.
+* aotr_particleidx.inc, [Engine] ParticleIndex = 1: an ending particle system is taken from the manager's list (+0x4C) by its
+  remembered node instead of std::find (0x5F7909 -> 0x76EC18), through the engine's own erase (0x5F5BC9). Every 256th is
+  checked against the engine's search; a difference switches it off and is logged. Drawing only.
+* logicslicer_test.cpp: longer, cut-off and paused steps added. 72,000 steps (12, 8, 6 calls): 0 differ from the stock order.
+  particleidx_test.cpp: 480,000 operations, 0 differences from the searched list.
+* The DLL itself NOT compiled here.
+
+
+[LogicSpread animation test build, 15 December 2026]
+
+Not a release: the hitch fix + LogicSpread tree with the gliding cause addressed.
+
+* aotr_logicspread.inc v27: engine frame 1 runs the first logical call alone; calls 2-6 are spread over frames 2-6.
+  Why: the game copies each unit's drawn start and end position in call 1 (0x62E926 -> 0x674B1F), and applies
+  the animation states set by the modules only in the client update after frame 1 (0x675996, gate 0x63252F).
+  v26 ran modules of the new step before that update, so their animation states were shown one step
+  (0.2 s or more) ahead of the movement: units glided. Order of the logic unchanged.
+* [Engine] LogicSpread = 1 is the new way and now the default (was 0 since build 152). 2 = the old way
+  (comparison only), 0 = off.
+* logicslicer_test.cpp: also models that client update. 19,200 steps (6 and 12 calls per step): 0 differ from the
+  stock order, 0 modules run too early; the old way, as control: about 2.1 million of 15.6 million.
+* The DLL itself NOT compiled here.
+
+[Hitch fix + LogicSpread test build, 15 December 2026]
+
+Not a release: the hitch fix tree plus LogicSpread support for the CapFight / OwnP3 game.dat.
+
+* aotr_footprint.inc: window 0062E95E also accepts hash 2BB4E1F5 (the jump at 0062EA24 to 00F0B000:
+  the same three loads plus a prefetch). Kept in MANUAL_VARIANTS of gen_footprint.py.
+  [Engine] LogicSpread stays 0 by default (gliding, build 152).
+* Still off on that game.dat: exitfix (window 006A9A89 changed, not judged).
+* logicslicer_test.cpp: 12 calls per step (60 fps game.dat), %I64d; its test of the unused paced
+  mode runs only on request. 19,200 steps with 12 calls: 0 differ from the stock order.
+* The DLL itself NOT compiled here.
+
+[Hitch fix test build, 15 December 2026]
+
+Not a release: the diagnostic tree with two new parts, from the Old Brown Lands logs.
+
+* [Engine] FileWriteBuffer = 1 (aotr_fdbuf.inc): binary disk files opened for writing collect their
+  writes in a 64 KB buffer. Saving wrote every field by itself: 15.2 s in one frame, 97 % of it
+  in NtWriteFile. Written out when full, on leaving its range, read, close, _fstat, OS handle,
+  any other open, at exit, and after about 1 s. Self-test against msvcr71 at every start.
+* [Engine] FileKeep = 12000 (aotr_filekeep.inc): two threads hold read handles of models, textures
+  and sounds; the game's open takes one through _open_osfhandle, its closes are finished by
+  those threads. Order: relatives of a file just opened, the two-letter folders the match uses,
+  the list of earlier sessions.
+* The table of files holds 262,144 (was 131,072, which S's installation filled).
+* Checked under Wine: src\fdbwrite_test.cpp (60 random walks and a save-like file byte-identical),
+  src\filekeep_test.cpp, src\fdbuf_test.cpp. The DLL itself NOT compiled here.
+
+[Diagnostic build for a 7-AI game, 15 December 2026]
+
+Not a release: the particles v2 tree, built with src\build_diag.bat. Measures only.
+
+* Freeze catcher (aotr_gtprof.inc): every logic pass or frame of 250 ms or more becomes its own
+  "==== freeze" block in bfme2_accel_profile.log: the call in GameLogic::update it was under,
+  subsystem, computer player, module type, unit template, functions, call paths 12 deep. Passes
+  of 40 ms or more: at most one every 5 s. Sampled every 500 us from 100 ms into a pass.
+* Snapshots also say which subsystem, module type and unit the logic samples were for.
+* Diagnostic build only (aotr_diagdeep.inc): time per computer player (calls at 0x6A96CD and
+  0x6A96F3, byte-checked) and a count of the objects by template every 30 s.
+* In the diagnostic build the profiler is on without any setting and replaces the gs: sampler.
+* ProfileMaxMB = 150 limits the profile log. tools\prof_report.py prints the new blocks.
+* Checked: stand-alone test under Wine (12 of 12 simulated 700 ms passes caught and named).
+  The DLL itself NOT compiled here.
+
+[Particles build - profiler build + [Engine] ParticleLod, 14 December 2026]
+
+Not a release: the profiler build with one new part.
+
+* [Engine] ParticleLod = 1 (default ON; 0 = off). Only while frames are slow (average of about
+  the last 16 frames): from ParticleLodCullMs = 25 ms new particles born outside the camera box
+  (+25 %, +50 units) are refused; from ParticleLodThinMs = 40 ms every second new particle of a
+  system as well (ALWAYS_RENDER always; lower priorities only while the engine's own skip mask
+  is 0). The first ParticleLodKeep = 4 particles of each system are always made. Hook at
+  0x005FC3F8 in createParticle (0x005FC39A), before the engine's own LOD tests; a refused
+  particle takes the engine's own refusal (0x005FC462). Alive particles, systems, lifetimes
+  untouched. Client side only. New file aotr_particlelod.inc; two lines in aotr_ptthreads.inc
+  hand it the main view's camera box. Log line 'particlelod:' every 5 s.
+* v2 (15 December 2026): the per-system counter table had 8,192 slots; with thousands of systems
+  alive they restarted each other's count, so 30-37 % of the particles were kept as "first of a
+  system" in the test fight. Now 65,536 slots (512 KB). Stand-alone test, 4,000 systems: 53 % ->
+  25 % kept (20 % is ideal). 24 checks, all pass.
+* First version checked: compiled with VC 7.1 under Wine inside plod_test.cpp (23 checks, all pass,
+  including the naked stub's registers and both exits). The DLL itself NOT compiled here.
+
+[Profiler build - build 222 + [Engine] Profile, 14 December 2026]
+
+Not a release: build 222 with one new, read-only diagnostic. Everything else is build 222.
+
+* [Engine] Profile = 1 (default 0; or a file named PROFILE_ON in the accelerator folder):
+  the game thread is sampled about 1000 times a second for the whole game, the render
+  thread about 500 times; each sample tagged logic / client / shadow / views / ui / load,
+  heavy (frame >= ProfileHeavyMs) and waiting-on-render-thread. Every 30 s, when logic
+  stops for 10 s and when a new game starts, tables go to bfme2_accel_profile.log:
+  exact EIPs, game.dat callers, functions on the stack (inclusive), calls out of game.dat,
+  call paths, modules by phase, and the accelerator's own phase timers. Counts restart
+  with each game. New file aotr_gtprof.inc; tools\prof_report.py makes the ranked table.
+* Overhead guard: the time the game thread is held is measured; above ProfileMaxHeld
+  (20 = 2 %) the rate halves by itself (logged). Also ProfileHz, ProfileStackKB,
+  ProfileRenderThread.
+* Checked here: aotr_gtprof.inc compiled with VC 7.1 under Wine (/W3, no warnings) inside
+  gtprof_test.cpp and run under Wine: logic/views split 32/68 % as set up, inclusive
+  chains correct, render-thread samples filed apart, snapshot parsed by prof_report.py.
+  The DLL itself NOT compiled here (needs VS2022, src\build_release.bat), not tested in
+  the game.
+
+[Build 222 - compared with build 221]
+
+New defaults from your build-221 test: units no longer glide in heavy fights.
+
+* Cause of the gliding: ShadowHalfRate = 1 (default in builds 220-221)
+  redrew the shadow map only every second frame while the frame rate
+  stayed below ShadowHalfRateFps (40). Units and their bones move every
+  frame, their shadows then only every second one: in fights the units
+  slid over shadows that lagged behind. Your build-221 log (Minas
+  Tirith, LAN): 120-180 left-out redraws per 30 s in the fight windows,
+  0 in calm play. With ShadowHalfRate = 0 you saw no gliding.
+
+* New defaults (code and bfme2_accel.default.ini), your tested settings:
+    ShadowHalfRate    = 0  (was 1): shadow map redrawn every frame.
+    ShadowHalfRateFps = 20 (was 40): if set to 1, half rate only below
+                        20 fps, every frame again above 30.
+    CatchUp           = 9  (ini, was 8): up to 10 logic passes per
+                        picture; still under the 12 of one network
+                        frame, so the lockstep check is as before.
+    CatchUpMinFps     = 2  (was 10): full game speed held down to a
+                        2 fps picture rate; in the heaviest fights
+                        fewer pictures and more input lag than with 10.
+  CatchUp keeps its code default 0 (a missing line = off), as before.
+
+* An ini already in the game folder is not replaced (as always): copy the
+  four values in by hand, or delete it to get the new one.
+
+* Nothing else changed. Not a fix for the Minas Tirith out-of-sync
+  (that one is still open).
+
+* Checked here: only numbers and comments changed (diff against build 221).
+  Not compiled here (the DLL needs VS2022, src\build_release.bat) and not
+  tested in the game.
+
+[Build 221 - compared with build 220]
+
+A guard against the stack-overflow crash of your build-220 LAN game.
+
+* Your log (frame 180141, about 50 minutes in): the game thread ran
+  out of stack. The call chain repeats the same circle 5,367 times,
+  all of it the game's own audio code (Miles), byte for byte the same
+  in the stock AotR game.dat - not the accelerator, not the game.dat
+  patches:
+    a playing sound's last reference is released -> its destructor
+    asks the audio manager to stop it -> the stop releases the sound's
+    channel -> the channel still has an end-of-sound notification
+    pending, takes a reference to the sound (0 -> 1), notifies,
+    releases it again (1 -> 0) - which deletes the sound a SECOND time
+    -> the destructor stops it again -> the channel's notification is
+    still pending (it is cleared only after the release) -> ...
+  The channel keeps a plain pointer to its sound, so a count of 0
+  there can only mean the sound is being deleted. A rare timing case:
+  once in a 4-player game, in none of ~200 earlier logs.
+* New src/aotr_audioguard.inc, [Engine] AudioGuard = 1 (default): at
+  0x45E1CE, when the channel's sound has a count of 0 or less, the
+  pending notification is dropped and the channel is released as if
+  there had been none. Sounds that are alive go the way they always
+  went. Sounds are local to each player, so a network game stays in
+  step with players who do not have this. The 10 bytes it checks are
+  the same in all 42 AotR game.dat builds at hand. A line
+  "audioguard: a sound being destroyed ..." is logged when it acts.
+* The same fix is also built into game.dat (..._ObsAI_AudioGuard.dat,
+  30 and 60 fps). With that game.dat the accelerator sees the jump
+  at 0x45E1CE, stays off and logs "already has its own patch ... left
+  to it"; with any other AotR game.dat it installs its own.
+* reactguard: with a game.dat that has its own reaction-depth patch
+  (the RDepth builds) the log now says so ("left to it") instead of
+  "not what this build has".
+* Checked here: aotr_audioguard.inc compiled with VC 7.1 under Wine and
+  run in a test (all six cases: no notification, empty channel, live
+  sound with count 1 and 5 -> the game's own path untouched; count 0
+  and -1 -> notification dropped, logged; registers and the count
+  unchanged). Not tested in the game.
+
+[Build 220 - compared with build 219]
+
+ShadowHalfRate is on again by default, but only below 40 fps, and the
+frame rate where it acts is now a setting.
+
+* [Engine] ShadowHalfRate = 1 is the default again (code and
+  bfme2_accel.default.ini). It acts only under heavy load, as in
+  build 219, so shadows are redrawn every frame at normal frame rates.
+* New [Engine] ShadowHalfRateFps = N (15 to 50, default 40): the shadow
+  map is redrawn every second frame only while the frame rate (averaged
+  over ~32 frames) is below N fps; every frame again above N + 10 fps
+  (57 at most), each state held at least 2 s. Default: on below 40 fps,
+  off above 50. Your build-219 log: fights at 18-35 fps spent ~7 ms a
+  frame on the shadow pass; half rate saves about half of that there.
+* The start-up line and the 30 s shadowrate line give the thresholds in use.
+* bfme2_accel.default.ini: the ";Custom Patch" tags of build 219 removed
+  (they are for the mod's own ini files only).
+* Checked here: compiled with VC 7.1 under Wine (/W3, no warnings).
+  Not tested in the game.
+
+[Build 219 - compared with build 218]
+
+Moving units' shadows no longer stutter at a steady frame rate.
+
+* Cause: ShadowHalfRate (src/aotr_shadowrate.inc, on by default since
+  build 135) left the shadow-map redraw out of a frame whenever the one
+  frame before took longer than 17 ms. A capped 60 fps game runs at
+  16.7 ms a frame with a millisecond of jitter, so about every fourth
+  redraw was left out (your build-217 log at 58-59 fps: 336 of 1,396 in
+  30 s). The test also fed itself: a left-out redraw made the next frame
+  shorter, the redraw made the one after longer. Units and their bones
+  move on every frame, but their shadows moved on an irregular
+  1-1-2-1-2-1-1 pattern of frames: stutter at any frame rate. Nothing
+  else in the shadow path (ShadowMapScale, merge, mesh-part cache,
+  particle shadow skip, in-between frames off) changes where a shadow is.
+* ShadowHalfRate now defaults to 0 (code and bfme2_accel.default.ini):
+  the shadow map is redrawn every frame, as the game does.
+* ShadowHalfRate = 1 is now for overloaded machines only: it switches on
+  when the frame time averaged over ~32 frames is above 28.6 ms (below
+  35 fps) and off below 22.2 ms (above 45 fps), each state held at least
+  2 s, so it cannot flicker at normal frame rates. While on, exactly
+  every second redraw is left out (an even half rate). An ini that still
+  says ShadowHalfRate = 1 therefore no longer skips anything above 35 fps.
+* The 30 s shadowrate line also gives the heavy-load frames and how
+  often the mode switched on / off.
+* Cost: the shadow pass is drawn every frame again - about 0.5-3 ms of
+  game thread in fights (the log's budget line "shadow pass").
+* Checked here: compiled with VC 7.1 under Wine (/W3, no warnings); a
+  simulation of the old and new decision on frame times like the log's
+  showed the old one leaving out ~40% of redraws in an irregular
+  pattern at ~59 fps, the new one none at 59, 50 and 38 fps and an even
+  alternation at 28 fps. Not tested in the game.
+
+[Build 218 - compared with build 217]
+
+Faster sqrt and pure-SSE2 floor/ceil fallback for older CPUs.
+
+* fastcrt (src/aotr_fastcrt.inc) now replaces msvcr71's sqrt import
+  slot with a bit-identical pure-SSE2 implementation (fastSqrt +
+  cvSqrt in FastCrtVerify mode). When OptW3 dropped game.dat's sqrt
+  thunk hook to clear aotr_footprint.inc, msvcr71!sqrt (205 call
+  sites, heavily used in pathfinder crowd cost and distance checks)
+  remained unaccelerated with per-call x87 fldcw stalls. fastSqrt
+  checks the x87 precision bits and uses sqrtsd (53-bit) or sqrtss
+  (24-bit for exact float arguments), falling back to msvcr71 for
+  negative values, NaN, non-float 24-bit arguments, and 64-bit
+  precision. msvcr71 forces round-to-nearest with all exceptions
+  masked, so the fast path is also only taken while MXCSR is the
+  default 0x1F80 (otherwise a changed rounding mode or DAZ would
+  give different answers).
+* Added pure-SSE2 floor/ceil fallbacks (fastFloorSse2 / fastCeilSse2
+  + verify wrappers) for older CPUs without SSE4.1 (roundsd), so
+  floor and ceil stay accelerated on older/lower-end hardware too.
+* fastcrt verify summary now includes sqrt (the summary loops
+  stopped one slot short).
+* Not compiled here (MSVC required). fastSqrt and the SSE2
+  floor/ceil were compiled with VC 7.1 under Wine and compared with
+  the real msvcr71.dll: 18.9 million inputs under 9 x87 control words
+  and 7 MXCSR values, 0 bit mismatches.
+
+[Build 217 - compared with build 216]
+
+A guard against the stack-overflow crash of your LAN game.
+
+* Your build-216 log (2026-12-09 22:04, frame 58894): the game
+  ended with a stack overflow on the game thread. The call chain
+  repeats the same 14 game functions 1,082 times: a unit with a
+  FireWeaponWhenDamaged reaction fired its reaction weapon (an
+  area weapon at its own feet), that hurt a unit with the same
+  reaction (or itself), whose reaction hurt the first again, and
+  so on in the same moment until the 1 MB stack was used up. This
+  is the game's own logic with the mod's data; the accelerator
+  is not on that path. Build 186's stack overflow was most likely
+  the same.
+* New: [Engine] ReactionDepth = 16. A reaction may answer other
+  reactions at most 16 levels deep, and one hit may set off at
+  most 256 reactions in all; past that the answering weapon is
+  not fired (the damage itself is dealt as before). Normal chains
+  are 1-3 deep, so normal play does not change. The log says
+  "reactguard: ..." with the unit's name whenever it cuts a chain.
+  0 turns it off.
+* In a network game every player with build 217 leaves out the
+  same reactions, so the game stays in step - all players should
+  use the same build.
+* Not compiled here and not tested in the game.
+
+[Build 216 - compared with build 215]
+
+Idea K closed; the pass probe is off again.
+
+* Your build-215 log (2026-12-09 00:28-00:31, a battle at 40-50
+  fps, up to ~2,000 repeated BeginPass a frame): with the pass
+  kept open 64-70 % of the repeats could have gone (1.3-1.9 ms a
+  frame) - but the accelerator would have to know that BEFORE the
+  BeginPass. The best guess (the parameters and parameter blocks
+  written in between are exactly those written before the last
+  one) found only ~15 % of the repeats and was still wrong in ~3 %
+  of them - a wrong cull mode or wrong alpha blending on screen.
+  Comparing the float parameters as well makes it safe, but then
+  it almost never says yes. So nothing is left out: idea K is
+  closed (docs/PERFORMANCE_ANALYSIS.md section 56).
+* [Engine] PassProbe is now off by default and the measurement
+  costs nothing. 2 turns it on for tests; 1 (the value builds
+  210-215 wrote into bfme2_accel.ini) now means off, so you do not
+  have to edit your ini.
+* Nothing else changed: this build draws exactly as build 215 did
+  with PassProbe = 0.
+* Not compiled here and not tested in the game.
+
+[Build 215 - compared with build 214]
+
+Can the accelerator tell BEFORE a BeginPass that it may go?
+
+* Your build-214 log (2026-12-09 00:20-00:24, a battle at 40-50
+  fps, ~1,000 repeated BeginPass a frame): 57-70 % of the repeats
+  could go with the pass kept open - 35-43 % met the same device
+  at the draw, 15-35 % more had only textures or shaders left,
+  which the CommitChanges of a kept-open pass sets itself.
+* The rest were left with a render state the pass sets and
+  CommitChanges never does: cull mode most of all (235-339 a
+  frame), then alpha blending and alpha testing (70-127 each).
+  Those come from the material's own settings.
+* What came in between does not tell them apart: ~80 % of the
+  repeats follow the same kinds of call (floats, another parameter
+  block, int / bool values, textures, a SetTechnique), and those
+  split ~half the same, ~a third not.
+* New seventh "passprobe:" line ("the guess"): step 2 would say
+  "the same material" when the parameters written before this
+  BeginPass are exactly those written before the last one (same
+  values, same parameter blocks) - then the render states the
+  pass sets cannot have changed. Three ways of comparing; for
+  each, how often it says so and how often it would have been
+  wrong at the draw. Step 2 is built only on a guess that is
+  never wrong.
+* Still a measurement, nothing is drawn differently. PassProbe = 1
+  in this build; set it to 0 for normal play.
+* Please play a big fight again and send the log.
+* Not compiled here and not tested in the game.
+
+[Build 214 - compared with build 213]
+
+Could the repeats go? Which ones, known before the BeginPass?
+
+* Your build-213 log (2026-12-09 00:16, a fight of 8,800-15,000
+  meshes, 17-25 fps): the render thread was busy 20-24 ms a frame
+  and the game thread waited 11-13 ms of it. A frame held 4,974
+  BeginPass (6.9 ms) and 11,144 CommitChanges (6.9 ms); 4,898 of
+  the BeginPass calls repeat the pass before them.
+* At the draw, 2,749 of those repeats (56 %) met exactly the same
+  device as they would have without the BeginPass: up to 3.9 ms a
+  frame of render-thread work. The first real lead of idea K.
+* Of the rest, many were left only with other textures or shaders.
+  With the pass kept open, the game's parameter writes stay dirty
+  and the CommitChanges before the draw sets those itself (it sets
+  shaders in 4,550 calls a frame). What it never sets: render
+  states, texture stages, samplers (0 of 11,144).
+* New sixth "passprobe:" line ("kept open"): repeats that could go
+  counting those as well, and - what step 2 needs, since it has to
+  decide BEFORE the BeginPass - the outcome by the whole gap (which
+  kinds of call came in between: floats, parameter blocks, int /
+  bool values, textures, the game's own device calls), plus which
+  render states were left different most.
+* Still a measurement, nothing is drawn differently. PassProbe = 1
+  in this build; set it to 0 for normal play.
+* Please play a big fight again and send the log.
+* Not compiled here and not tested in the game.
+
+[Build 213 - compared with build 212]
+
+Sorting is out; does the draw meet the same device without the
+BeginPass?
+
+* Your build-212 log (2026-12-09, a fight): ~1,100 BeginPass a
+  frame with 131 different materials. Inside the runs of one pass
+  the material switches 445 times now and would switch 115 times
+  sorted - but the runs that could be sorted (no alpha blending)
+  hold only 266 BeginPass, 73 switches now, 7 sorted. Sorting
+  would take ~0.1 ms a frame off: not built.
+* But ~60 % of the BeginPass calls already repeat the material of
+  the one before. Build 211 still found a state "changed" in
+  almost all repeats: it compared the BeginPass with the device
+  right before it. Between a BeginPass and its draw come the
+  batch's CommitChanges (which sets shaders in 30-40 % of calls)
+  and the game's own device calls - what matters is the device
+  at the DRAW.
+* New fifth "passprobe:" line ("at the draw"): every state or
+  constant a repeated BeginPass sets to something new is noted;
+  whatever sets it again before the draw takes the note away. At
+  the draw: nothing left = leaving that BeginPass out (with the
+  EndPass / End / Begin before it) would have drawn the same. Per
+  kind of gap, with the ms that could go, and what kind of
+  difference was left (render states, textures, samplers,
+  shaders, float constants).
+* Still a measurement, nothing is drawn differently. PassProbe = 1
+  in this build; set it to 0 for normal play.
+* Please play a big fight again and send the log.
+* Not compiled here and not tested in the game.
+
+[Build 212 - compared with build 211]
+
+Keeping the pass open does not pay; how many materials does a fight use?
+
+* Your build-211 log (2026-12-09 00:00, a fight of 11,000-14,000
+  meshes at 12-19 fps): the render thread was busy ~31 ms a frame
+  and the game thread waited ~16 ms of each frame for it. D3DX's
+  effect calls took ~10 ms of that: 3,334 BeginPass (5.4 ms),
+  8,061 CommitChanges (4.2 ms), Begin / EndPass / End 0.6 ms.
+* 96 % of the BeginPass calls repeat the pass right before them,
+  but between two of them the game almost always changes the
+  material (texture parameters written), and 3,020 of 3,074 repeats
+  then set another render state, shader or texture. CommitChanges
+  picks the new shaders and textures itself, but it never sets
+  render states (0 of 8,061). So keeping the pass open would draw
+  with the last material's render states. Only ~53 repeats a frame
+  could go: 0.07 ms. Idea K in that form is not built.
+* What could still pay: if the ~3,300 batches share far fewer
+  materials (hundreds of the same orc), drawing a run of one pass
+  sorted by material would make most BeginPass calls repeat the
+  same material - and those could go. This build counts that.
+* New fourth "passprobe:" line ("materials"): a material is what
+  D3DX sets in a BeginPass apart from float constants (render
+  states, textures, samplers, shaders, int / bool constants), with
+  the effect, technique and pass. Per frame: how many different
+  materials; per run of the same pass: how often the material
+  switches now and how often it would switch if the run were
+  sorted by material. Runs with alpha blending are counted apart:
+  their order cannot change.
+* Still a measurement, nothing is drawn differently. PassProbe = 1
+  in this build; set it to 0 for normal play.
+* Please play a big fight again and send the log.
+* Not compiled here and not tested in the game.
+
+[Build 211 - compared with build 210]
+
+The pass probe, corrected after your first build-210 log
+
+* Your log (2026-12-08 23:53, ~2.5 minutes, 2,000-3,100 meshes,
+  57-59 fps) showed two mistakes in the probe, not in the game:
+* The frame count was about 8 times too high. Since build 197 the
+  queue marks staged DISCARD buffer writes with the same "publish
+  now" bit as Present, and the probe took every one of them for a
+  frame. Now only the device's and the swap chain's Present count.
+  So that log's per-frame numbers are about 8 times too small:
+  really ~600 BeginPass (~0.9 ms) and ~1,900 CommitChanges
+  (~0.9 ms) a frame in that light scene.
+* Every repeat came out "not known". The game begins every effect
+  with state saving (74 of 74 Begins), so every End puts a saved
+  state block back, and the probe then forgot its copy of the
+  device. But keeping the pass open leaves that End out as well, so
+  the copy must stay as it was. Now it does (only for the End of
+  the pass that is being repeated).
+* What the log did show: 89-95 % of all BeginPass calls repeat the
+  pass right before them, and almost all have texture or int / bool
+  parameters written in between (the material). CommitChanges sets
+  states as well, not only constants (about 1 in 3), so D3DX's
+  CommitChanges does apply a changed texture parameter itself.
+* Texture parameters and int / bool parameters are now counted
+  apart, and the first line says which kinds of state the
+  CommitChanges calls set.
+* Please play a big fight again (2,000 meshes is too light to show
+  much) and send the log.
+* Not compiled here and not tested in the game.
+
+[Build 210 - compared with build 209]
+
+Idea K, step 1: which BeginPass calls only repeat (a measurement)
+
+* Your online test of 2026-12-08 (RenderProfile on, 9600X + RTX 3070,
+  5,000-8,700 meshes): in the big fights the render thread was busy
+  51-57 % of the time. Of what it ran, D3DX's effect code (d3dx9_27)
+  was 44-47 %, DXVK 23-25 %, the accelerator 19-20 %. By call:
+  BeginPass 25-31 %, CommitChanges 23-24 %, parameter blocks 12-13 %.
+  The game thread waited on the render thread about 1.25 s in every
+  5 s. Render-thread time saved comes off that wait.
+* Idea K is to stop D3DX from redoing work whose result the device
+  already has. d3dx9_27 is a closed DLL: which pass it has open and
+  which parameters it still has to upload cannot be set from
+  outside. So the one safe way to leave a BeginPass out is to keep
+  the pass open: leave out EndPass / End / Begin / BeginPass between
+  two batches of the same pass of the same effect and technique,
+  and let the next CommitChanges upload the parameters written in
+  between. That draws the same picture only if the BeginPass left
+  out would have set no render state, texture, sampler or shader
+  the device does not already have.
+* This build measures exactly that, in the game, and changes nothing
+  that is drawn. In one frame in 4 the render thread keeps a copy of
+  the device state, listens to the device calls D3DX makes inside
+  Begin / BeginPass / CommitChanges / EndPass / End, compares every
+  repeated BeginPass with the copy and times the calls. Every 30 s
+  three "passprobe:" lines give, a frame: how many BeginPass calls
+  are repeats, what happened between them (only float parameters,
+  the same or another parameter block, int / bool / texture
+  parameters, the game's own device calls), how many set nothing
+  new, only constants, or a changed state (which kind), and how many
+  ms the ones that could go would take off the render thread.
+* Step 2 (keeping the pass open) is built only for the kinds of gap
+  where these lines show that nothing but constants changes. The
+  engine applies a parameter block (a material) before almost every
+  batch, so the "another parameter block" count decides how much
+  step 2 can win.
+* [Engine] PassProbe = 1 (on in this build), PassProbeEvery = 4. It
+  costs a little render-thread time in the frames it looks at;
+  PassProbe = 0 turns it off. Off with in-between frames (it does
+  not look at those frames).
+* Please play one big fight with it (RenderProfile can stay 0) and
+  send the log.
+* Not compiled here and not tested in the game.
+
+[Build 209 - compared with build 208]
+
+The DXVK log lines ("shaders:" and "screen: DXVK presents in ...")
+
+* Your build 208 log (RTX 3070, DXVK 3.2.1) had neither line, and
+  neither did any earlier log. DXVK's own log showed why: DXVK takes
+  only ".exe" off the program's name, so game.dat writes
+  game.dat_d3d9.log. The shader report (build 205) looked only for
+  game_d3d9.log, so it could never find the log under game.dat. After
+  3 minutes it would have said "not found".
+* The present-mode check had a second try with game.dat_d3d9.log, but
+  tried game_d3d9.log first. An old file of that name would have
+  stopped it there. It also runs only while the in-between frames
+  and PanPictures are set up, and they were not in this session (the
+  log has no "tween:" line), so it never asked.
+* Both now open the log the same way: game.dat_d3d9.log first, then
+  game_d3d9.log. The "not found" line names game.dat_d3d9.log.
+* Tested natively against that DXVK 3.2.1 log (Windows calls replaced
+  by stand-ins): the shader line reads "DXVK 3.2.1", graphics pipeline
+  library supported, cache file f9c77c0b014e9f16.dxvk.bin; the present
+  line reads mailbox mode. A stale game_d3d9.log beside it is skipped.
+  No log at all gives the "not found" line.
+* Not tested in the game.
+
+[Build 208 - compared with build 207]
+
+DXVK 3.2.1
+
+* The newest DXVK in the package (dxvk\d3d9_dxvk3.dll) is now DXVK
+  3.2.1 (released 2026-12-08), the official 32-bit d3d9.dll from the
+  release archive, unchanged (archive SHA-256 matches GitHub's). It
+  replaces DXVK 3.2. It is a bug-fix release with the same
+  requirements (Vulkan 1.3) and the same exports. Among its fixes: a
+  GPU hang on RTX 50 (Blackwell) cards is avoided, a Direct3D 9
+  regression and a possible shader-compiler lock-up are fixed.
+  DXVK 2.6.2 and 1.10.3 are unchanged.
+* DXVK 3.2.1 writes its version as "DXVK: 3.2.1" (DXVK 3.2 wrote
+  "DXVK: v3.2"). The shaders line of the log read only the old form
+  and would have said "DXVK ?". It now reads both.
+* d3d9.dll, INSTALL.txt, dxvk.conf and bfme2_accel.ini name DXVK
+  3.2.1.
+* DXVK 3.2.1 compiles its shaders again once, because its disk cache
+  is kept per DXVK version. The first battles after the update can
+  hitch a little.
+* A card that dxvk_trial.ini already lists as working with DXVK 3.2
+  is not trial-started again for 3.2.1. If 3.2.1 should close the
+  game while starting, the next start skips it, as before.
+* Not tested in the game.
+
+[Build 207 - compared with build 206]
+
+Big fights and level-15 spellbook powers: what the stutter is made of
+
+* Looked at the 2026-12-07 big-fight log (RTX 4090, Ryzen 7 9850X3D,
+  2 v 2 with level-15 powers, build 204 + Tacitus):
+  - The slowest stretch ran at 30-37 fps: the game thread's own work was
+    about 18 ms a frame, the render thread was busy 17-20 ms a frame,
+    and the game thread waited 9-12 ms a frame for it. That wait shows
+    up inside the particle drawing because that is where the first
+    buffer that needs the render thread to have caught up comes. It is
+    not particle work.
+  - In the minute with the most spell effects (747 particle systems a
+    frame) the particles themselves cost about 1 ms a frame:
+    ParticleMerge drew 636 systems a frame inside the draw calls of
+    others.
+  - That same minute had single frames of 113, 135, 234 and 372 ms -
+    the stutter you feel when a spell lands - and the pathfinder's
+    share of a heavy logic step went from 2.5 to 9.5 ms.
+  - The game creates its Direct3D device without the "multithreaded"
+    flag, so there is no per-call lock to remove there.
+* What a single long frame was cannot be read from 5-second averages.
+  New: the hitch report. Every frame of 100 ms or more gets one
+  "hitch:" line:
+  - its logic, with how many logic passes ran in it (more than one =
+    CatchUp holding the game speed) and the longest one;
+  - the single unit update that took longest, with the unit's name when
+    it took 5 ms or more (a spell caster, a summon, a porter...);
+  - the subsystem that took longest (AI = the pathfinder, SkirmishAI =
+    the computer players, ...);
+  - the client update, the shadow pass, the views and the interface;
+  - how long the game thread waited for the render thread, and how busy
+    that thread was;
+  - the meshes drawn, and the buffers, textures and files that were new
+    in that frame;
+  - a main cause.
+  Every 30 s a summary counts the hitches by cause and names the units
+  seen most often. It reads timers the accelerator keeps anyway,
+  compares one number per unit update, and writes its lines from the
+  report thread, not the game thread. Nothing in the game changes.
+  [Engine] HitchReport = 0 turns it off; HitchMs sets the length.
+* Why this build adds no new speed-up: the parts of the frame that can
+  be made faster without changing what is drawn or how the game plays
+  already were (particles, mesh-particle colours, shadows, merging,
+  waits). The rest is the game's own logic, which must stay identical
+  on every player's PC, and the render thread's Direct3D work, where
+  the next step (replaying recorded device calls for the game's own
+  frames) needs a render-thread profile of a big fight first - see
+  docs/PERFORMANCE_ANALYSIS.md section 55.
+
+[Build 206 - compared with build 205]
+
+One accelerator folder, never two
+
+* The release zip's "accelerator" folder lands in the game folder
+  (...\AgeoftheRing\rotwk\accelerator) when it is extracted there; the
+  accelerator's own folder for Age of the Ring is ...\AgeoftheRing\
+  accelerator. Earlier builds moved the rotwk one over only while the
+  AgeoftheRing one did not exist yet - so after the first update, every
+  new zip left a second folder in rotwk for good. A tester's log showed
+  the result: DXVK was taken from rotwk\accelerator\dxvk while the
+  settings and log were in AgeoftheRing\accelerator, and a dxvk.conf or
+  bfme2_accel.ini edited in rotwk did nothing.
+* Now both DLLs (tapi32.dll and d3d9.dll, whichever starts first) MERGE
+  a second folder into the accelerator folder at every start, then
+  remove it: a file the accelerator folder lacks is moved over (a new
+  DXVK, a missing dxvk folder, settings), of two copies the newer one is
+  kept, and the accelerator folder's own bfme2_accel.ini and
+  dxvk_trial.ini stay - the other folder's are kept beside them as
+  "bfme2_accel (from rotwk).ini" (likewise its logs), so nothing anyone
+  wrote is lost. A file that is in use is tried again at the next start.
+  The log says what was merged ("files: a second accelerator folder ...").
+* INSTALL.txt: step 2 named the folder of builds 170-176 (inside aotr);
+  it now says beside aotr and rotwk, and what happens on an update.
+
+[Build 205 - compared with build 204]
+
+No more crash in the computer players' update (NullGuard)
+
+* A 4-player game with computer players (build 197) crashed after 24
+  minutes: "exception C0000005 at game.dat+2C6A24, reading 00000034".
+  The computer players' update asked a small engine function
+  (0x006C6A24) for the object behind a pointer that was already empty.
+  That function already answers "no object" when there is none, and all
+  ten places that call it check for that answer - only the empty
+  pointer itself was never checked. It now gets the "no object" answer
+  instead of the crash. A valid pointer runs the engine's own code
+  unchanged, and only a call that would have crashed is different, so
+  network games stay in step. The code it replaces is the same in all
+  106 AotR game.dat builds checked. [Engine] NullGuard = 0 turns it off;
+  the log says "nullguard:" each time it steps in.
+
+Shaders: what is compiled, what is cached, and a line in the log
+
+* Looked into: BFME2 compiles no shader source while it runs. Every
+  effect comes precompiled (.fxo files in Shaders.big) and is loaded by
+  D3DX when the game starts or a model first appears. What is left is
+  done by DXVK and the graphics driver: DXVK translates each shader when
+  it is created and compiles a Vulkan pipeline for each shader + render
+  state it is drawn with. DXVK 3.2 keeps translated shaders on disk
+  (game.dxvk.bin / .lut), DXVK 2.6.2 and 1.10.3 keep the pipeline states
+  they met (game.dxvk-cache) and compile them again at the next start,
+  and the driver keeps its own results. All of these are keyed by the
+  shader's bytes and the DXVK / driver version, so a changed shader or a
+  new driver is rebuilt by itself.
+* A pre-compile step before the game starts is not possible in a useful
+  way: there is no launcher any more (the game loads the accelerator
+  itself), the pipelines depend on render states only the running game
+  knows, and every cache that could be filled ahead is already filled
+  and kept by DXVK and the driver. With a driver that offers Vulkan's
+  "graphics pipeline library" (every recent NVIDIA, AMD and Intel
+  driver), DXVK compiles shaders when an effect loads, not at its first
+  draw, so in-game shader hitches are already rare on such drivers.
+* New: the log now says which DXVK runs, whether the driver offers the
+  graphics pipeline library, and what DXVK said about its cache files
+  ("shaders:" line, about 20 s after start; [Engine] ShaderReport).
+* New: d3d9.dll says at start which DXVK cache files are there from
+  earlier sessions ("dxvk: shader cache:" line). When the accelerator
+  folder cannot be written to (a game under Program Files without
+  administrator rights), DXVK used to cache nothing at all; its caches
+  now go to %LOCALAPPDATA%\BFME2 Accelerator instead.
+* Keep the accelerator folder's game.dxvk.* files, like texcache:
+  deleting them only means the next start compiles everything again.
+
+[Build 204 - compared with build 203]
+
+Works together with Tacitus
+
+* With the new Tacitus (a dinput8.dll beside game.dat), the log said
+  "an unrecognised build of this engine" and only the parts that do
+  not depend on the game's code went on: no CatchUp, no half-rate
+  shadows, no particle threads, no merge and no fps lines. Tacitus
+  changes about 10 places of the game's code as it loads; none of them
+  is a place the accelerator checks or hooks. When the DLL that changed
+  the code is Tacitus, the usual code check now runs, so everything
+  goes on again. A part whose own place was changed would still stay
+  off. Other patchers still need [Engine] PatchedBuild = 1.
+
+[Build 203 - compared with build 202]
+
+No more freeze while the accelerator installs
+
+* A build-202 start froze for good 0.5 s in and had to be closed: the
+  log ends with "drawgen: off", before the "live" line, and no thread
+  wrote anything after it (not even the file warmer's 5-second lines).
+  Two older logs (27 Nov, 3 Dec) stop the same way during the install.
+  In two of the three the file warmer's 6-8 threads had just begun on
+  60,000+ files (no filewarm.lst, so nothing paced them).
+* Each part that patches the game freezes every other thread for the
+  moment of the patch (suspendOthers). The warmer's threads are nearly
+  always inside CreateFileW waiting for the virus scanner; one frozen
+  there can hold what the installing thread then needs (its first
+  touch of a game.dat code page it patches is a read from the file).
+  The installing thread waits, every other thread stays frozen: the
+  game hangs on the splash screen.
+* The warmer's threads run no game code, so they never needed freezing:
+  suspendOthers now leaves them running (aotr_accel.cpp noFreezeSelf /
+  noFreeze, registered by aotr_filewarm.inc's threads).
+* New log line if an install still does not finish: "init: STILL
+  INSTALLING - part ... started N s ago", from the warmer's director
+  thread every 10 s (3 times at most), so a hang names its part.
+* Not yet confirmed in game: the freeze came in about 3 of 250 starts.
+* Version resource 2.0.0.203.
+
+[Build 202 - compared with build 201]
+
+Faster start after a restart or a virus-scanner update
+
+* About 200 logs of builds 73-201: the start to the main menu takes
+  7.7-9 s while Windows Defender still knows the game's files, and
+  11-13 s on the same PC (Ryzen 5 9600X / 7 9850X3D) once it has
+  forgotten them (after a restart or a signature update, several times
+  a day) - 17-51 s on 6-core laptops. The game itself hardly waited:
+  e.g. 7,389 of its 7,403 start-up opens were done ahead, 32 ms of
+  waiting, and still the menu came at 12.2 s instead of 8.3 s.
+* The time went to the scanning the file warmer (aotr_filewarm.inc)
+  asked for besides: by the time the game had opened its ~7,500
+  start-up files, every thread had gone on into the rest of the list
+  and the whole 63,000-file tree (18,470 opened 10 s in), each a few
+  milliseconds of scanner work on every core while the game parsed its
+  ini files on one.
+* Paced start: when filewarm.lst (the game's own order from earlier
+  starts) is there, the threads now stay at most [Engine] FileWarmLead
+  (new, default 1500) files ahead of the files the game has opened
+  itself, until frames flow (the main menu) or 120 s have passed; then
+  everything else is opened as before. Every file the game opens counts,
+  listed or not, so after a mod update the threads are never held back.
+  Without a list (a first start) nothing changes. The game is never
+  made to wait: a file the threads have not reached yet is opened by
+  the game itself, as always.
+* Two new log lines: "files: paced start" at the start and "files:
+  paced start over" with the time, the files the game had opened and
+  how often the threads were held back.
+* FileWarmLead = 0 opens everything at once, as in build 201.
+* Not yet measured in game: the gain shows only on a start right after
+  a restart or a scanner update (the "every file is opened" line then
+  counts thousands "not looked at by the virus scanner yet").
+* Version resource 2.0.0.202.
+
+[Build 201 - compared with build 200]
+
+CatchUp keeps full speed below 20 fps
+
+* CatchUp (aotr_logicrate.inc) is limited by time instead of by a count.
+  Builds 150-200 ran at most 2 extra logic passes a picture (full speed
+  only down to 20 fps); the 199/200 laptop logs (AotR 60fps AllFixes
+  ... AIOpt2 game.dat, 25,000 meshes) show 10-16 fps and 61-73 % game
+  speed, although a picture took ~55 ms to draw and a logic pass ~6-8 ms.
+* Now up to [Engine] CatchUp = 1-10 extra passes a picture (default ini
+  8). A pass is started only if the next picture still comes within
+  1 / CatchUpMinFps (new, default 10 fps) of the last one; the cost of a
+  pass is measured as it runs. The game holds full speed as long as the
+  PC can draw CatchUpMinFps pictures a second besides the simulation;
+  below that the picture rate is held and the game slows.
+* The build-150 guard (no second pass after one over 3/4 of an
+  interval) is replaced by that picture floor.
+* Debt over CatchUpMaxDebtMs (new, default 250 ms) after a stall is cut
+  to 250 ms instead of being forgiven down to one interval.
+* ParticleCatchUp: up to 6 particle steps a picture (was 4), to match.
+* The catchup report line now says how often the picture floor stopped
+  another pass and what a logic pass costs.
+* NOTE: an existing bfme2_accel.ini keeps "CatchUp = 2" - set it to 8.
+* Version resource 2.0.0.201.
+
+[Build 200 - compared with build 199]
+
+ParticleCatchUp, second version (the first never ran)
+
+* The build-199 laptop log (orc fight, 25,000 meshes, 10-30 fps) showed
+  "ParticleCatchUp ran 0 more" everywhere: the particle clock is the
+  CLIENT frame counter, which only the client update moves (once per
+  drawn frame with logic; one particle step every second frame on a
+  60-step game.dat), not the logic frame. CatchUp's extra passes never
+  move it, so the clock never jumped and the 199 fix never started.
+  The real loss in that log: the particle clock moved 429 / 397 / 266
+  steps while the game ran 1783 / 1763 / 1164 logic passes (891 / 881 /
+  582 particle steps due) - effects at 45-48 % of the game's speed.
+* Now the steps are counted from CatchUp's extra passes (each owes
+  30 / steps a second particle steps) and run right after the drawn
+  frame's own particle update: at most 4 a frame (the rest dropped,
+  never saved up), none when that update took over 6 ms (particle
+  storms such as the 97 ms/frame one in the same log).
+* The "particles: ticks" line now shows the clock's own steps, the
+  steps owed by extra passes, how many were run, skipped as heavy or
+  over the cap, and the true share of particle time kept (199 showed
+  100 % because it only compared the clock with itself).
+* Version resource 2.0.0.200.
+
+[Build 199 - compared with build 198]
+
+Particles keep the game's speed during CatchUp
+
+* ParticleCatchUp (aotr_particles.inc, [Engine] ParticleCatchUp = 1):
+  the particle manager update (game.dat 5F5123) runs once per drawn
+  frame and moves every particle system one tick, however far the
+  particle clock moved. With CatchUp running extra logic passes
+  between pictures, effects therefore fell behind (slow motion). Now,
+  when the clock moved 2-4 ticks since the last drawn frame, the
+  update is called once more per missed tick (its own frame check is
+  let through by putting [mgr+0x74] one tick back), so motion,
+  lifetimes and emission advance as many ticks as the game did.
+  Bigger jumps (loads) stay one update. Particles are client-side only
+  (the stock game already runs this update a different number of times
+  on each computer), so network games cannot go out of sync from it.
+  A fault inside turns it off for the session.
+* The 30-second "particles: ticks" line now also counts the updates
+  ParticleCatchUp ran, and the share kept counts both.
+* MSVC build fix: the desync watch thread (aotr_desync.inc) returns
+  a value (error C4716 in the first build-199 package).
+* Version resource 2.0.0.199.
+
+[Build 198 - compared with build 197]
+
+Network Safety & Measurement (nothing in the game changes)
+
+* Desync watch (new file src/aotr_desync.inc, [Engine] DesyncWatch = 1):
+  a helper thread reads the game's own "Out of Synch" latch
+  (TheGameLogic+0x1BC, set by the CRC check at game.dat 4C3C92 /
+  4C3CB5 / A38BFA, cleared at 4BA75F; all four checked at start) five
+  times a second. When a network game goes out of sync the log says
+  "desync: NETWORK GAME OUT OF SYNC" with the logic frame, the game
+  mode and whether CatchUp / CatchUpOnline were on.
+* Particle ticks kept / lost (aotr_particles.inc, in the existing
+  particle-update timer): the particle manager update (5F5123) is
+  called from the display draw (449D40), once per drawn frame, and moves
+  the particles one tick whenever its clock ([this+0x74]) moved, however
+  far. Every 30 s the log now says how far the clock moved, how many
+  updates ran, the share of particle time kept and the CatchUp extra
+  passes in the same window. Below 100% means effects run slower than
+  the game while CatchUp is catching up.
+* Version resource 2.0.0.198.
+
+[Build 197 - compared with build 196]
+
+Performance & Render-Thread Synchronization
+
+* Woke waiting drain targets immediately in the render-thread worker
+  loop (aotr_rt.inc): when the game thread is blocked in rtDrainTo()
+  (such as ib.Lock at game.dat 538836 waiting for a queued ib.Unlock),
+  the worker now exits its 256-record batch the instant g_rtDrainSeq is
+  reached and publishes g_rtExecSeq via InterlockedExchange before
+  signaling g_rtDrained, instead of executing up to 255 unrelated draw
+  calls first or risking x86 StoreLoad wakeup delays.
+* Published staged DISCARD buffer unlocks immediately (r->flags |= 1 in
+  rtBufUnlock) so the render thread begins processing the DISCARD upload
+  right away instead of waiting for up to 31 more records before a
+  subsequent NOOVERWRITE lock arrives.
+* Eliminated g_rtExecCs lock-ping-pong and kernel-sleep stalls on direct
+  NOOVERWRITE buffer Lock/Unlock pairs (particle vertex submission at
+  game.dat 53A4E0 / 53A5E0): added nesting-safe rtExecLockHold /
+  rtExecUnlockHold (using InterlockedIncrement/Decrement on g_rtLK.want)
+  so the worker pauses cleanly instead of colliding on g_rtExecCs while
+  Lock/Unlock runs, and raised g_rtExecCs spin count from 4000 to 24000
+  in aotr_accel.cpp to keep short ~5-25 us holds in user mode.
+* Updated DLL version resource (src/version.rc) to 2.0.0.197.
+
+[Build 196 - compared with build 195]
+
+Performance & Particle Merging
+
+* Replaced the O(N x 2048) forward linear scan + strcmp in additive
+  particle merging (pjMergeOn in aotr_ptthreads.inc) with an O(N)
+  per-pass hash-linked look chain (pjBuildLookLinks). Each additive
+  particle system now jumps directly to the next identical-look system
+  in the same barrier-free run, eliminating thousands of redundant
+  memcmp/strcmp calls per frame on the game thread in heavy buff/spell
+  battles (e.g. 2,600+ particle systems). Identical draw order and
+  merge output; falls back to the linear scan on hash-table overflow.
+* Guarded pjGather against double-drawing already-merged systems if a
+  particle helper thread faults mid-pass.
+* Updated DLL version resource (src/version.rc) to 2.0.0.196.
+
+[Build 195 - compared with build 194]
+
+Stability & 32-Bit Memory (OOM Prevention)
+
+* Fixed a long-session memory leak and mirror starvation bug in the
+  render thread's buffer mirror allocator (rtBMFreeSlot in aotr_rt.inc):
+  evicting the least-recently-used mirror now frees the evicted slot's
+  allocation instead of an empty slot, preventing up to 128 MB of
+  32-bit virtual address space from being stranded and preventing
+  mirror starvation in extended battles.
+* Reclaimed >104 MB of unused render-thread buffers (command ring,
+  staging arena, lock scratch, caches, and event handles) and released
+  probe COM objects when the render thread stays off (native Windows
+  Direct3D 9 fallback or RenderThread = 0).
+* Deferred the 32.75 MB preshader cache allocation until after the
+  hook preconditions pass and only when PreshaderCache is enabled.
+* Fixed MemoryOwners built-in default mismatch (now 0, matching
+  bfme2_accel.default.ini), fixed hash-table tombstone duplication in
+  vtAdd, and freed g_vtBase if trampoline creation fails.
+* Fixed startup deadlock hazards in installMeshPart, installSortDiag,
+  installSortLeakFix, and installStageTimersAndEventSkips (moved INI
+  reads out of suspendOthers() and guaranteed resumeAll() on fault).
+* Fixed a missing render-thread execution lock around GetSurfaceLevel
+  / Release in IDirect3DTexture9::UnlockRect (rt_tex_20).
+* Fixed stack-overflow crash logging (aotr_crashlog.inc) so clHandler
+  keeps a minimal stack frame on STATUS_STACK_OVERFLOW, logs the full
+  header and call chain from the 1 MB helper thread, and always resets
+  g_clBusy via __finally.
+* Added a read-only fallback in the disk texture cache (txcLoad) so
+  read-only cache folders still produce cache hits.
+
+Performance & Smoothness
+
+* Fixed mesh-particle colour cache thrashing (aotr_meshpart.inc):
+  colour and alpha calls on the same model now hash to distinct slots
+  instead of overwriting each other every frame; failed calls no longer
+  poison the cache; fixed the accidentally commented-out clamp on
+  MeshParticleColourSkip.
+* Fixed particle helper-thread semaphore permit accumulation
+  (aotr_ptthreads.inc): unconsumed permits are drained at the end of
+  each pass so helper threads never enter idle CPU spin storms over
+  long sessions.
+* Fixed store-load reordering in the user-mode device lock (dxlRelease)
+  with InterlockedExchange to prevent missed wakeups (10 ms stalls).
+* Fixed SmoothAnimation time overshoot and backwards animation jumps at
+  30-55 FPS (aotr_logicrate.inc) by measuring the engine's step across
+  actual logic-step counts instead of multi-step gaps.
+
+DXVK / Vulkan & Multi-GPU Compatibility
+
+* Updated the DXVK selector (d3d9_select.cpp) to skip both DXVK 3.2
+  and DXVK 2.6.2 on Vulkan 1.1/1.2 cards (going straight to DXVK 1.10.3)
+  and skip all DXVK versions on systems without Vulkan 1.1+ without
+  spawning unnecessary rundll32 probe processes.
+* Improved multi-GPU laptop selection in vkProbe to prefer dedicated
+  Vulkan 1.1+ GPUs over integrated GPUs instead of comparing raw patch
+  versions.
+* Included the GPU driver version in dxvk_trial.ini's card key so
+  driver updates automatically re-test previously failed DXVK versions.
+* Fixed DXVK present-mode detection (aotr_screen.inc) to look for
+  game_d3d9.log (extension stripped, matching DXVK's actual log name),
+  added _ReadBarrier() to the screen-clock seqlock, and included
+  d3d9.tearFree = True alongside dxvk.tearFree = True for DXVK 1.10.3.
+
+Multiplayer & Engine Compatibility
+
+* Hardened ThingTemplate equivalence and object-filter memos
+  (aotr_equivmemo.inc) to clear on GameLogic pointer changes or large
+  forward frame jumps (e.g., loading a save at a higher frame count),
+  preventing stale-memo desyncs across match/save transitions.
+* Updated DLL version resource (src/version.rc) to 2.0.0.195.
+
+[Compared with build 111]
+
+Installation
+
+* No loader needed any more: the game now loads the accelerator by itself
+  from a single file in the game folder. Works the same with the game's
+  own shortcut and with mod launchers.
+* Everything except tapi32.dll and d3d9.dll now lives in one folder,
+  "accelerator", next to the mod's folder (for Age of the Ring
+  AgeoftheRing\accelerator, beside aotr and rotwk, out of the mod
+  launcher's way; next to game.dat without a mod): settings, log,
+  texture cache, DXVK and its dxvk.conf, DXVK's own log and cache.
+  The game folder only gets the two DLLs. Files from earlier builds
+  (also the accelerator folder inside aotr) are moved there at the
+  first start.
+* Two caches in that folder make later starts faster: texcache (the
+  game's textures, already decoded - loading reads them instead of
+  decoding again) and DXVK's shader cache (the .dxvk.bin / .dxvk.lut
+  files - fewer stutters the first time an effect appears). Both are
+  rebuilt by themselves if deleted.
+* The settings file is created automatically if it is missing.
+* Only the game itself is accelerated; launchers are left alone.
+
+Graphics Cards
+
+* The right DXVK is chosen automatically for the graphics card at every
+  start: DXVK 3.2 on cards with Vulkan 1.3 and everything DXVK 3.2 needs,
+  DXVK 2.6.2 on other Vulkan 1.3 cards, DXVK 1.10.3 on older cards with
+  Vulkan 1.1 / 1.2, and Windows' own Direct3D 9 when there is no Vulkan -
+  so the game starts on old cards too. The log names the card, its Vulkan
+  version and the choice. DxvkVersion in the ini can force one.
+* dxvk.conf now works for all three DXVK versions (settings that changed
+  name between versions are given under each name).
+* Tested on an RTX 4090 (Vulkan 1.4): DXVK 3.2 chosen, everything works.
+* Build 194: with the test keys off, the log no longer mentions
+  Pause/Break (LogicSpread) and Ctrl+F11 (shared draws) at start-up.
+* Build 193: the test keys are off by default (TestKeys = 0). In a
+  4-player match Scroll Lock - most likely one player's push-to-talk
+  key - switched the render thread off and on 15 times, and each switch
+  froze the game for every player for a moment. Scroll Lock,
+  Pause/Break and Ctrl+F1..F12 now do nothing unless TestKeys = 1.
+* Build 192: if a DXVK version does not work on the graphics card, the
+  next older one is used in the same start. On a Radeon RX 560 DXVK 3.2
+  closed the whole game while starting, so the game never reached
+  DXVK 2.6.2. Now each DXVK is first started in a small separate test
+  process; if that one fails, crashes or hangs, the game goes on to
+  DXVK 2.6.2, then 1.10.3, then Windows' own Direct3D 9. A version that
+  worked once on a card is not tested again (results in
+  accelerator\dxvk_trial.ini; delete it to test again, for example after
+  a driver update). Tested by hand: DXVK 2.6.2 and 1.10.3 both run on
+  the RX 560.
+  The fallback to DXVK 1.10.3 is not yet tested on an older card.
+
+Game Speed
+
+* The game keeps its normal speed when the frame rate drops, down to
+  20 FPS (CatchUp = 2). Before, the whole game slowed down below 60 FPS.
+  Tested: 3000 command points of Orcs at ~22 FPS held 99% game speed.
+* Tested on a weak laptop (Intel i5-1235U): a 16-minute big game held
+  98-100% game speed down to ~40 FPS; in the final huge battle at 20-30
+  FPS the laptop's processor was full and it held 88-96%.
+* Works in LAN and online games too (CatchUpOnline = 1). Tested in a
+  34-minute LAN match with no out-of-sync errors.
+* After a load or a stall the game no longer races to catch up.
+
+Smoother Gameplay
+
+* Fixed units and heroes gliding in big battles (LogicSpread is now off
+  by default; with TestKeys = 1 Pause/Break switches it for testing).
+* Camera scrolling with the right mouse button or the screen edge no
+  longer slows down when the frame rate drops on the 60 FPS game.dat.
+  It keeps the speed it has at 60 FPS.
+  Tested on a laptop: dragging at 34-60 FPS kept the 60 FPS speed.
+
+Mouse on Two Monitors
+
+* The mouse now stays on the game's monitor while the game is in front
+  (LockCursor = 1). With DXVK and two monitors the cursor no longer slides
+  onto the second screen - this also works with dxvk.allowFse = False,
+  so HDR on Windows 11 keeps working.
+* Alt+Tab or minimising the game frees the mouse; coming back locks it
+  again. Edge scrolling works on all four sides.
+* LockCursor = 2 keeps it inside the game window instead (windowed play);
+  LockCursor = 0 turns it off.
+* Tested on one monitor; the test with two monitors is still to be done.
+
+Better Performance in Big Battles
+
+* Particle effects are prepared on helper threads (ParticleThreads).
+* Effects that look the same are drawn together in one go
+  (ParticleMerge) - helps hero powers and leadership effects shown on
+  many units.
+* Particle effects that never cast shadows are skipped in the shadow
+  pass (ParticleShadowSkip).
+* Effect models (for example Mouth of Sauron's Dark Sorcery) no longer
+  redo their colour work every frame (MeshParticleColourSkip = 2,
+  MeshParticleFastColour). Dark Sorcery on 2500+ command points of Orcs:
+  ~19 FPS before, ~31 FPS now.
+* Old particles are removed without scanning the whole list again
+  (ParticleTrimFix). Worst big-battle moments: ~15 FPS before, 30-37 now.
+* Shorter waits between the game thread and the render thread.
+* About 1 ms less per frame in big fights: small changing buffers are
+  checked for stray writes on one unlock in 64 instead of every one
+  (WholeBufferCheck = 64; 1 = check every unlock).
+* NoOverwriteAppend (test, off by default since build 189): translucent
+  effects without the wait for the render thread - reverted after
+  visual issues were reported; NoOverwriteAppend = 1 to try it.
+* Shadows at half rate in big fights (ShadowHalfRate = 1): below
+  ~58 FPS the shadow map is redrawn every second frame while the sun,
+  the light and the shadow size stay the same; it is always redrawn
+  while a building is being placed. Saves 1-1.5 ms a frame in fights
+  with shadows on (shadow pass 2.6-3.2 ms before, 1.6-2.3 ms now).
+  ShadowHalfRate = 0 redraws it every frame, as the game does.
+* If the game ever crashes with a stack overflow, the log now
+  shows which game code kept calling itself.
+* Optional: MeshParticleShadows = 0 turns off shadows of effect models
+  for a few more FPS (off by default to keep the look).
+
+Crash Fixes
+
+* Fixed the out-of-memory crash when "Song to Elbereth" is used on many
+  units. This was a bug in the original game: the renderer lost track of
+  effects it could not draw, and memory filled up to the 4 GB limit.
+  Memory now stays flat (SortQueueLeakFix).
+* Fixed crashes from D3DX effect objects placed above 2 GB of memory
+  (the "pillars" problem).
+* An error while the accelerator starts can no longer close the game:
+  it is written to the log and the game goes on.
+
+Visual Fixes
+
+* The shadow of a building being placed no longer lags behind it.
+
+Supported game.dat Files
+
+* No more list of known game.dat files. The accelerator checks the game
+  code it works with (461 places) against every game.dat it has been
+  verified with. If they match, everything is installed - a new game.dat
+  from a mod update works right away, without a new accelerator build.
+  Where a mod changed one of those places, only the parts that use it
+  stay off, and the log says which.
+* Tested with three newer Age of the Ring game.dat updates that were
+  never added to any list (Trees and the two after it): each got
+  everything and held full game speed.
+* Verified game.dats: Age of the Ring 30 FPS and 60 FPS, the engine fixes,
+  2.02 fixes, Phase 1-4, palantir/rally fix and building select,
+  production queue, AI inn and Ring AI.
+* The log names the mod (Age of the Ring is found by #aotr_patch202.big).
+  Other mods can be added in bfme2_accel.ini under [Mods]. The mod name
+  is for the log only - what is installed is decided by the code check.
+
+Log File (bfme2_accel.log)
+
+* Reports every 30 seconds: frame rate, game speed held, where the
+  frame time goes (logic, AI, shadows, particles), memory use and which
+  processor cores were used.
+* The first lines name the mod, how the game.dat was recognised and how
+  the accelerator was loaded.
+* Crash lines show the call chain, with the module names.
+* The mouse lock writes the game window's and monitor's size each time
+  they change.
+* Build 190: the "shadowrate:" lines also say why the shadow map had to
+  be redrawn - by how much the sun's camera changed (real movement or a
+  tiny jitter). Measurement only; nothing on screen changes.
+
+Notes
+
+* Keep DXVK on: without it the render thread switches itself off and
+  most of the speed-up is lost. The package's d3d9.dll takes care of it -
+  do not replace it with another DXVK d3d9.dll.
+* If a launcher puts its own d3d9.dll back, the game and the accelerator
+  still work; only the automatic choice of DXVK version is lost.
+* The first start after installing (or after a mod update) loads slower:
+  the caches are still empty and Windows' virus scanner checks every
+  game file once. Later starts are fast.
+* Copy the new bfme2_accel.ini, or check these settings:
+  CatchUp = 2, CatchUpOnline = 1, LogicSpread = 0,
+  SteadyScrollSpeed = 1, SortQueueLeakFix = 1, LockCursor = 1,
+  DxvkVersion = Auto, WholeBufferCheck = 64, ShadowHalfRate = 1,
+  FpsLimit = 60, InBetweenFrames = 0.
+* On a slow PC, lower the in-game shadow and detail settings: in the
+  biggest battles drawing and shadows take half of each frame, and that
+  time lets CatchUp keep the full game speed.
+* Build 190 tested on the Age of the Ring 60 FPS game.dat (Ryzen 5
+  9600X): everything installed (461 of 461 places), a steady 60 FPS,
+  no errors, clean exit. A big-battle test is still to be done.
+* Multiplayer: tested with both players on the accelerator; a match
+  against a player without it has not been tested yet.

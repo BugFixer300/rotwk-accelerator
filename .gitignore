@@ -1,0 +1,34 @@
+# Build output
+*.obj
+*.exe
+*.dll
+!vendor/dxvk/*.dll
+*.lib
+*.exp
+*.map
+*.pdb
+*.ilk
+*.idb
+*.res
+variant_obj/
+dist/
+
+# Backups / runtime / logs
+*.bak
+*.bak-*
+*.bak.*
+*.orig
+*.log
+__pycache__/
+*.pyc
+.vs/
+*.user
+*.suo
+Thumbs.db
+desktop.ini
+.DS_Store
+bfme2_accel.ini
+launcher.txt
+texcache/
+filewarm.lst
+*.fxo

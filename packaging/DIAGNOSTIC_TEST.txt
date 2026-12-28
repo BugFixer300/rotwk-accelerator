@@ -1,0 +1,95 @@
+BFME2 Accelerator - DIAGNOSTIC build (build 222)
+================================================
+
+This is the normal accelerator plus a detailed performance report. It changes nothing in the
+game; it only measures and writes to the log. Use it for testing, not for normal play.
+
+Install
+-------
+1. Back up tapi32.dll and d3d9.dll in rotwk\ (the release build).
+2. Copy tapi32.dll and d3d9.dll from this folder into rotwk\.
+3. Leave the accelerator folder (AgeoftheRing\accelerator) as it is. In its bfme2_accel.ini:
+   - NoOverwriteNoWait = 0 (the default)
+   - NoOverwriteProbe = 0 (off by default since build 188; 1 = the build 185 test again)
+   - NoOverwriteAppend = 0 (off by default since build 189 - visual issues with build 188)
+   - WholeBufferCheck = 64 (the default since build 184; an ini from build 183 may still say 1 -
+     change it to 64, or delete the line). 1 = compare at every unlock, as build 182.
+   - no DIAG_ON file in the folder (its per-call timers would cost ~2 ms a frame and
+     distort the measurement; this build does not need it)
+   - delete bfme2_accel.log, so the log holds only this test.
+4. To go back: put the two release DLLs back.
+
+15 December 2026: the whole-game profiler with its freeze catcher is on by itself in this build (second log,
+bfme2_accel_profile.log) and replaces the "gs:" sampler below. See README_DIAG.txt: what to play, what to send.
+
+Before the test (laptop)
+------------------------
+- Plugged in, Windows power mode "Best performance", no battery saver.
+- In the NVIDIA Control Panel, game.dat should run on the NVIDIA GPU ("High-performance
+  NVIDIA processor"), not the integrated Intel GPU.
+- Close other programs (browser, downloads, updates).
+- Write down: resolution, in-game detail settings, V-sync on/off.
+
+The test
+--------
+- Age of the Ring, skirmish 4 v 4: you + 3 AI allies against 4 AI enemies (7 AI in all),
+  the usual large map.
+- Play at least 30-40 minutes, with real fights late in the game (big armies, heroes, powers).
+- Note roughly WHEN (game minute) you saw stutters or slowdowns, and what was happening.
+- Leave the match and close the game through the menu (not Alt+F4 / Task Manager): the log
+  then gets the whole match as a minute-by-minute table at the end.
+- Send bfme2_accel.log from the accelerator folder, and src\tapi32.diag.map from your build
+  (it names the accelerator's own functions in the profile).
+
+Build 185 - the NOOVERWRITE lock test ("noov:" lines)
+------------------------------------------------------
+In the laptop's big fights the game waits 5-7 ms a frame for the render thread at one kind of
+vertex buffer lock, while the render thread is idle more than half the frame. Build 185 finds
+out, for each piece of game code that makes such locks, how long it waits and whether the game
+writes every byte of what it locks. That decides whether a later build can skip the wait safely.
+- On a small sample of these locks the locked range is filled with a marker before the game gets
+  it, and every part the game did not write gets its old bytes back at the unlock, so the picture
+  should stay exactly as in build 184.
+- If you see anything odd (a flickering effect, a stray triangle for a moment), note the game
+  minute and what was on screen - that is a result too, not just a bug.
+- The release build has the same test; this diagnostic build is preferred.
+
+Build 186 - translucent effects without the wait
+------------------------------------------------
+Build 185 showed that almost all of that wait comes from one place: the buffer the game fills
+with translucent polygons (effects, smoke, magic, transparent parts), and that this code always
+writes every byte it locks. Build 186 lets only that code skip the wait. Watch especially
+translucent things: spell effects, fire and smoke, banners and glows, units fading in or out.
+If any of them flicker, show stray triangles, or vanish for a moment, note the game minute;
+NoOverwriteAppend = 0 in the ini brings back build 185's behaviour for a comparison.
+Build 187 does the same for that buffer's index buffer (the wait had moved there: ~3 ms a frame
+in the build 186 fights). If the game crashes, the log now also names the code of a stack
+overflow - please send the log in any case.
+
+Build 190 - why the shadow map is redrawn ("shadowrate:" lines)
+---------------------------------------------------------------
+Measures only, changes nothing on screen. In big fights the shadow map is redrawn almost every
+frame because the sun's camera changes - this finds out whether that is real camera movement
+or a tiny jitter. Please play as usual, but in one or two big fights leave the camera still
+for 20-30 seconds (no scrolling, no zoom), and note roughly when.
+
+What the log will show ("diag:" lines)
+---------------------------------------
+Every 5 s of play:
+- frames:   fps, frame-time percentiles (p50/p95/p99), 1% low, how many frames missed 60 fps
+- the missed frames by cause: logic (and SkirmishAI), client update, shadow pass, views,
+  interface, waiting for the render thread, pacing, outside the game's work
+- SPIKE:    every frame of 50 ms or more, split into those parts (at most 3 a line block)
+- threads:  how much of the time the game and render threads really ran on a CPU, the render
+  thread's busy time and its time inside Present (high = the GPU is behind)
+- machine:  CPU clock against its nominal clock and Windows' performance limit (thermal or
+  power throttling), the hottest thermal zone, the GPU's 3D load and video memory, power
+- logic steps: every logic step by sub-frame (count, average, longest); the heaviest steps of
+  30 ms or more written out one by one - computer-player AI and the other subsystems, unit
+  modules (and the largest single one), and the rest of the step (build 181); the largest
+  single update also names its unit (build 182: "unit names found" near the start of the match)
+- every 5 minutes and at the end: the single unit updates of 10 ms or more, by module type and
+  unit, the costliest first (build 182)
+Every minute: a "trend" line; at the end of each match the whole match as a table.
+"gs:" lines: the game-thread sampler, for every second below 60 fps - which game functions
+the time went to.

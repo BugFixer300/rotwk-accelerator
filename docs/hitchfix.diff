@@ -1,0 +1,1026 @@
+diff -ruN -x out bfme2-accelerator-prof/changelog_accelerator.txt bfme2-accelerator-diag2/changelog_accelerator.txt
+--- bfme2-accelerator-prof/changelog_accelerator.txt	2026-12-15 18:37:15.133239157 +0100
++++ bfme2-accelerator-diag2/changelog_accelerator.txt	2026-12-15 19:56:35.861657460 +0100
+@@ -3,6 +3,22 @@
+ Build 222, December 14, 2026
+ ==================================================================
+ 
++[Hitch fix test build, 15 December 2026]
++
++Not a release: the diagnostic tree with two new parts, from the Old Brown Lands logs.
++
++* [Engine] FileWriteBuffer = 1 (aotr_fdbuf.inc): binary disk files opened for writing collect their
++  writes in a 64 KB buffer. Saving wrote every field by itself: 15.2 s in one frame, 97 % of it
++  in NtWriteFile. Written out when full, on leaving its range, read, close, _fstat, OS handle,
++  any other open, at exit, and after about 1 s. Self-test against msvcr71 at every start.
++* [Engine] FileKeep = 12000 (aotr_filekeep.inc): two threads hold read handles of models, textures
++  and sounds; the game's open takes one through _open_osfhandle, its closes are finished by
++  those threads. Order: relatives of a file just opened, the two-letter folders the match uses,
++  the list of earlier sessions.
++* The table of files holds 262,144 (was 131,072, which S's installation filled).
++* Checked under Wine: src\fdbwrite_test.cpp (60 random walks and a save-like file byte-identical),
++  src\filekeep_test.cpp, src\fdbuf_test.cpp. The DLL itself NOT compiled here.
++
+ [Diagnostic build for a 7-AI game, 15 December 2026]
+ 
+ Not a release: the particles v2 tree, built with src\build_diag.bat. Measures only.
+diff -ruN -x out bfme2-accelerator-prof/docs/README_DIAG_2026-12-15.txt bfme2-accelerator-diag2/docs/README_DIAG_2026-12-15.txt
+--- bfme2-accelerator-prof/docs/README_DIAG_2026-12-15.txt	1970-01-01 01:00:00.000000000 +0100
++++ bfme2-accelerator-diag2/docs/README_DIAG_2026-12-15.txt	2026-12-15 18:37:15.000000000 +0100
+@@ -0,0 +1,67 @@
++BFME2 Accelerator - DIAGNOSTIC build for a 7-AI game, 15 December 2026
++======================================================================
++
++Base: build 222 + profiler + ParticleLod v2 (not the 240 fps line). It only measures.
++Not compiled here (needs VS2022) and not yet run in the game.
++
++1. Build
++--------
++Run src\build_diag.bat (Visual Studio 2022 C++ Build Tools, as for build_release.bat).
++Result: dist_diag\tapi32.dll and dist_diag\d3d9.dll. Keep src\tapi32.diag.map.
++
++2. Install
++----------
++- Back up tapi32.dll and d3d9.dll from the game folder, then copy the two new ones in.
++- Leave the accelerator folder and your bfme2_accel.ini as they are. No ini change is
++  needed: the profiler and freeze catcher are on by themselves.
++- Check only that these are NOT on (they distort the measurement):
++    no file called DIAG_ON in the accelerator folder
++    LoadProfile, RenderProfile, BattleProfile, PanProfile, GpuHud = 0 (the defaults)
++- Delete or move the old bfme2_accel.log.
++
++3. Play
++-------
++- Your 7-AI skirmish, maximum graphics. 30-40 minutes or more, until it is slow.
++- Once, in a big fight, keep the camera still for about 30 seconds.
++- If it freezes, just note the game minute. The log catches it by itself.
++- End the match and quit through the menu. If it crashes, send the logs anyway.
++- fps will be a little lower than normal. Do not use this run to compare fps.
++
++4. Send back (zip them)
++-----------------------
++- accelerator\bfme2_accel.log
++- accelerator\bfme2_accel_profile.log
++- src\tapi32.diag.map   (names the accelerator's own functions)
++- your game.dat         (so I can look up the exact code; one time only)
++- resolution, V-sync on/off, map name
++
++Do not start the game a second time before copying the logs: the profile log is renamed
++to bfme2_accel_profile.prev.log at the next start, and deleted at the one after.
++
++5. What it records
++------------------
++bfme2_accel.log ("diag:" lines, every 5 s and a table per minute)
++  fps, percentiles, 1% low; logic, client, shadow, views, interface, waiting for the
++  render thread, pacing, Present; render thread busy time; every logic pass of 30 ms or
++  more split by subsystem and unit; CPU clock, GPU load, video memory; each freeze in
++  one line ("freeze: F1 ...").
++bfme2_accel_profile.log (every 30 s, and per freeze)
++  up to 1000 samples a second of the game thread, about half that of the render thread;
++  functions, callers, call paths; logic by subsystem, module type and unit; time per
++  computer player; objects in the game by type; a full block for each freeze.
++
++6. Limits
++---------
++- Not split out: time per draw call type, or weapons / damage as a group of their own.
++  They show up as functions and call sites instead.
++- If game.dat's AI update code differs, the time per computer player and the object count
++  switch off with a "diagdeep:" line. Everything else still works.
++- Size: roughly 10-15 MB an hour for the profile log (estimated from an earlier log,
++  about 90 KB a snapshot, plus the freezes). At 150 MB it slows down by itself.
++- Cost: the sampler halves its rate if it holds the game thread more than 4 % of the
++  time. The extra samples during a freeze are on top of that. Both are logged.
++
++Optional ini keys under [Engine] (defaults in brackets):
++  DiagProfile (1), DiagProfileHz (1000), DiagProfileStackKB (32), DiagProfileFreezeMs (250),
++  DiagProfileSpikeMs (40), DiagProfileMaxHeld (40 = 4 %), DiagProfileMaxMB (150)
++  ProfileBurstUs (500)
+diff -ruN -x out bfme2-accelerator-prof/docs/THEODEN_SEARCH_PROPOSAL.md bfme2-accelerator-diag2/docs/THEODEN_SEARCH_PROPOSAL.md
+--- bfme2-accelerator-prof/docs/THEODEN_SEARCH_PROPOSAL.md	1970-01-01 01:00:00.000000000 +0100
++++ bfme2-accelerator-diag2/docs/THEODEN_SEARCH_PROPOSAL.md	2026-12-15 19:56:35.837657146 +0100
+@@ -0,0 +1,47 @@
++# 85 ms hitches of RohanTheoden: cause and proposal (not built)
++
++Log: Old Brown Lands, 2026-12-15, 19:05:43 to 19:07. 9 updates, 84.7 ms on average, 85.9 ms at most,
++33 to 58 logic steps apart.
++
++## Cause (read from S's game.dat, .text CRC 93C6F754)
++
++- Module vt 00C769EC is SpecialAbilityUpdate (update 0x854DF7). A special ability walks the hero to its target.
++- 0x852D59 gives the AI a new order. Entering that state runs 0x74DADA, then 0x749344.
++- 0x749344 first asks 0x6FB754 about the target. If that says no, it calls 0x745C6C(goal, unit).
++- 0x745C6C goes back from the goal towards the unit in steps of 20 world units ([0xBDBC6C] = 20.0, step
++  count = distance * 0.05 + 1, [0xC29938] = -0.05) and calls 0x6F5BB0 at each step until one is reachable.
++- 0x6F5BB0(unit, from, to) is a quick "can it be reached" test: terrain layer of both points (0x680A75),
++  their path cells (0x6EA076), then a compare of their zones. It is not a path search.
++- 0x680A75 walks every bridge, samples the ground height, then walks the wall layers (0x6E89EE) and calls
++  0x6EE600. It runs twice per test, and the `from` point is the same in every step of the loop.
++- If no step succeeds, the order fails and the ability gives it again later.
++- PfNbr is not involved: none of its hook sites is on this path. The ~30 % of samples at 0xF4BAxx are the
++  fast floor() replacement, called by the height and cell code.
++
++Not known: how many steps the loop made. 85 ms looks like too much for a distance inside the map, so the goal
++may be far outside it. The log does not hold the goal. One counter at 0x745C6C would settle it.
++
++## Proposal (game.dat layer, every player needs the same file)
++
++1. Remember the layer of `from`. One entry in 0x6F5BB0: unit, the 3 coordinates, the layer, valid only within
++   the same logic step and the same loop. Same result, about half the work. The workers' 0x67D5A0 uses the
++   same test (about 11 % of all logic samples), so they may gain too if `from` repeats there (to be checked).
++2. Skip steps whose point is outside the map in 0x745C6C. Only worth it if the counter shows a far goal. It
++   must be proven that 0x6F5BB0 can never succeed there.
++3. Remember a failed search: same unit, same goal cell, same unit cell, zones not rebuilt since: fail at once.
++   It only helps if the unit stands still between two tries.
++
++1 gives the same result by construction. 2 and 3 need that proof first. All must depend on simulation state
++only (no clocks), or multiplayer goes out of sync.
++
++## Expected gain (estimate)
++
++1 alone: 85 ms to about 45 ms. With 2, if the goal is far outside: a few ms. That removes 9 hitches from this
++53 minute game. The average frame rate does not change.
++
++## Porters (the other "85 ms" entries)
++
++- Porters placing a building (DozerAIUpdate 0x88CAF5, 12 to 64 ms) do no search. The time is the building's
++  drawable being made: models loaded and cloned. FileKeep helps with the file part only.
++- RohanWestfolder (79 to 86 ms): 42 of 49 samples in ZwClose, closing a file after loading a model. FileKeep
++  moves that close to another thread.
+diff -ruN -x out bfme2-accelerator-prof/packaging/bfme2_accel.default.ini bfme2-accelerator-diag2/packaging/bfme2_accel.default.ini
+--- bfme2-accelerator-prof/packaging/bfme2_accel.default.ini	2026-12-15 18:37:15.133239157 +0100
++++ bfme2-accelerator-diag2/packaging/bfme2_accel.default.ini	2026-12-15 19:52:09.264177791 +0100
+@@ -526,6 +526,12 @@
+ ; against the C runtime's own functions, and once more inside the game when it starts).
+ ; 1 = on, 0 = off.
+ FileReadAhead = 1
++; FileWriteBuffer: 1 = the many tiny writes of a saved game are collected into 64 KB ones
++; (same file, byte for byte), 0 = off.
++FileWriteBuffer = 1
++; FileKeep: how many models, textures and sounds are held open ahead of the game, so that
++; the virus scanner does not stop it at their first use. 0 = off.
++FileKeep = 12000
+ 
+ ; Decoded textures kept on disk. Building a texture's smaller versions takes the processor
+ ; ten milliseconds for an ordinary texture and up to seventy for a large one, every time it
+diff -ruN -x out bfme2-accelerator-prof/README_DIAG.txt bfme2-accelerator-diag2/README_DIAG.txt
+--- bfme2-accelerator-prof/README_DIAG.txt	2026-12-15 18:37:15.137239209 +0100
++++ bfme2-accelerator-diag2/README_DIAG.txt	1970-01-01 01:00:00.000000000 +0100
+@@ -1,67 +0,0 @@
+-BFME2 Accelerator - DIAGNOSTIC build for a 7-AI game, 15 December 2026
+-======================================================================
+-
+-Base: build 222 + profiler + ParticleLod v2 (not the 240 fps line). It only measures.
+-Not compiled here (needs VS2022) and not yet run in the game.
+-
+-1. Build
+---------
+-Run src\build_diag.bat (Visual Studio 2022 C++ Build Tools, as for build_release.bat).
+-Result: dist_diag\tapi32.dll and dist_diag\d3d9.dll. Keep src\tapi32.diag.map.
+-
+-2. Install
+-----------
+-- Back up tapi32.dll and d3d9.dll from the game folder, then copy the two new ones in.
+-- Leave the accelerator folder and your bfme2_accel.ini as they are. No ini change is
+-  needed: the profiler and freeze catcher are on by themselves.
+-- Check only that these are NOT on (they distort the measurement):
+-    no file called DIAG_ON in the accelerator folder
+-    LoadProfile, RenderProfile, BattleProfile, PanProfile, GpuHud = 0 (the defaults)
+-- Delete or move the old bfme2_accel.log.
+-
+-3. Play
+--------
+-- Your 7-AI skirmish, maximum graphics. 30-40 minutes or more, until it is slow.
+-- Once, in a big fight, keep the camera still for about 30 seconds.
+-- If it freezes, just note the game minute. The log catches it by itself.
+-- End the match and quit through the menu. If it crashes, send the logs anyway.
+-- fps will be a little lower than normal. Do not use this run to compare fps.
+-
+-4. Send back (zip them)
+------------------------
+-- accelerator\bfme2_accel.log
+-- accelerator\bfme2_accel_profile.log
+-- src\tapi32.diag.map   (names the accelerator's own functions)
+-- your game.dat         (so I can look up the exact code; one time only)
+-- resolution, V-sync on/off, map name
+-
+-Do not start the game a second time before copying the logs: the profile log is renamed
+-to bfme2_accel_profile.prev.log at the next start, and deleted at the one after.
+-
+-5. What it records
+-------------------
+-bfme2_accel.log ("diag:" lines, every 5 s and a table per minute)
+-  fps, percentiles, 1% low; logic, client, shadow, views, interface, waiting for the
+-  render thread, pacing, Present; render thread busy time; every logic pass of 30 ms or
+-  more split by subsystem and unit; CPU clock, GPU load, video memory; each freeze in
+-  one line ("freeze: F1 ...").
+-bfme2_accel_profile.log (every 30 s, and per freeze)
+-  up to 1000 samples a second of the game thread, about half that of the render thread;
+-  functions, callers, call paths; logic by subsystem, module type and unit; time per
+-  computer player; objects in the game by type; a full block for each freeze.
+-
+-6. Limits
+----------
+-- Not split out: time per draw call type, or weapons / damage as a group of their own.
+-  They show up as functions and call sites instead.
+-- If game.dat's AI update code differs, the time per computer player and the object count
+-  switch off with a "diagdeep:" line. Everything else still works.
+-- Size: roughly 10-15 MB an hour for the profile log (estimated from an earlier log,
+-  about 90 KB a snapshot, plus the freezes). At 150 MB it slows down by itself.
+-- Cost: the sampler halves its rate if it holds the game thread more than 4 % of the
+-  time. The extra samples during a freeze are on top of that. Both are logged.
+-
+-Optional ini keys under [Engine] (defaults in brackets):
+-  DiagProfile (1), DiagProfileHz (1000), DiagProfileStackKB (32), DiagProfileFreezeMs (250),
+-  DiagProfileSpikeMs (40), DiagProfileMaxHeld (40 = 4 %), DiagProfileMaxMB (150)
+-  ProfileBurstUs (500)
+diff -ruN -x out bfme2-accelerator-prof/README_HITCHFIX.txt bfme2-accelerator-diag2/README_HITCHFIX.txt
+--- bfme2-accelerator-prof/README_HITCHFIX.txt	1970-01-01 01:00:00.000000000 +0100
++++ bfme2-accelerator-diag2/README_HITCHFIX.txt	2026-12-15 19:56:35.835657120 +0100
+@@ -0,0 +1,48 @@
++BFME2 Accelerator - HITCH FIX test build, 15 December 2026
++==========================================================
++
++Base: the diagnostic build you ran on Old Brown Lands (build 222 + profiler + ParticleLod).
++Two new parts. No game.dat change, no change to game logic.
++Not compiled here (needs VS2022) and not yet run in the game.
++
++What is new ([Engine] in bfme2_accel.ini; the defaults work without any ini change)
++--------------------------------------------------------------------------------
++FileWriteBuffer = 1   Saving the game froze it for 15.2 s: the save is written in pieces of
++                      a few bytes, each one its own call to Windows. They are now collected
++                      into 64 KB blocks. Same file, byte for byte. 0 = off.
++FileKeep = 12000      Models, textures and sounds are held open ahead of the game, so that
++                      its first use of one does not wait for the virus scanner. 0 = off.
++
++1. Build
++--------
++src\build_release.bat (for playing) or src\build_diag.bat (measures like last time).
++Use build_diag.bat if you want to send me logs to compare.
++
++2. Install
++----------
++Back up tapi32.dll and d3d9.dll in the game folder, then copy the two new ones in.
++Move the old bfme2_accel.log away.
++
++3. Test
++-------
++a) Skirmish, 7 AI, Old Brown Lands. After 10 minutes or more: save the game and watch how
++   long it stands still (was 15 s).
++b) Load that save. It must load and go on normally. Please keep your older saves until
++   this has worked.
++c) Play on and train units or place buildings not used yet. There should be fewer short stops.
++d) Quit through the menu.
++
++4. Check in accelerator\bfme2_accel.log
++---------------------------------------
++"files: small writes (a saved game) are collected into 64 KB ones; self-test ... passed"
++"files: holding handles of the game's models, textures and sounds - ..."
++"files: ... opens of the game answered from handles held ..."   (every 30 s in play)
++"files: last 5 s - ... took more than a millisecond"            (should be much lower)
++
++Good to know
++------------
++- If the game crashes in the middle of saving, up to about a second of that unfinished save
++  is missing from the disk. Such a save was not usable before either.
++- Do not update the mod while the game runs. A file held open can be deleted, but its name
++  may stay taken until the game is closed.
++- With less than 512 MB free on the disk the write buffer stays out of the way.
+diff -ruN -x out bfme2-accelerator-prof/src/aotr_accel.cpp bfme2-accelerator-diag2/src/aotr_accel.cpp
+--- bfme2-accelerator-prof/src/aotr_accel.cpp	2026-12-15 18:29:24.398253789 +0100
++++ bfme2-accelerator-diag2/src/aotr_accel.cpp	2026-12-15 19:53:20.361105179 +0100
+@@ -1787,6 +1787,7 @@
+ #include "aotr_equivmemo.inc"
+ #include "aotr_fastcrt.inc"
+ #define FDB_LOG(...) logf(__VA_ARGS__)
++#define FDB_THREAD_START() noFreezeSelf()
+ #include "aotr_fdbuf.inc"
+ static DWORD WINAPI fdbReport(LPVOID) {
+     LONG lRead = 0, lReal = 0, lSeek = 0, lSeekReal = 0, lPass = 0; LONG64 lBytes = 0;
+@@ -1821,6 +1822,23 @@
+     { wchar_t self[MAX_PATH]; bool ok = GetModuleFileNameW(crt, self, MAX_PATH) && fdbSelfTest(self);       // here, in this process, against msvcr71 itself
+       if (!ok) { InterlockedExchange(&g_fdbOn, 0); fdbAllRaw(); logf("files: the read-ahead self-test did NOT match msvcr71 - read-ahead is off for this session (every call passes through)."); return; } }
+     CreateThread(NULL, 0, fdbReport, NULL, 0, NULL);
++    {   // collected writes: [Engine] FileWriteBuffer. _fstat first: it must see what is collected
++        int w = GetFileAttributesA(ini) != INVALID_FILE_ATTRIBUTES ? (int)GetPrivateProfileIntA("Engine", "FileWriteBuffer", 1, ini) : 1;
++        FARPROC real = GetProcAddress(crt, "_fstat"); fdb_o_fstat = (FdbFstatF)real;
++        int nf = 0; if (w > 0 && real) for (int guard = 0; guard < 8; ++guard) { FARPROC* slot = iatSlot(base, "msvcr71.dll", "_fstat"); if (!slot || !hookSlot(slot, (void*)&fdb_fstat, NULL)) break; nf++; }
++        bool ok = w > 0 && nf > 0 && n[0] > 0 && n[4] > 0;
++        if (ok) {
++            wchar_t td[MAX_PATH], pa[MAX_PATH], pb[MAX_PATH]; DWORD tn = GetTempPathW(MAX_PATH, td); ok = tn && tn < MAX_PATH - 40;
++            if (ok) { wsprintfW(pa, L"%saotr_fdbw_%u_a.tmp", td, GetCurrentProcessId()); wsprintfW(pb, L"%saotr_fdbw_%u_b.tmp", td, GetCurrentProcessId());
++                InterlockedExchange(&g_fdbWOn, 1);
++                for (unsigned s = 1; s <= 4 && ok; ++s) ok = fdbWriteTest(pa, pb, s * 7919u, 500, (int)(s & 1));
++                if (!g_fdbWFiles) ok = false;
++                DeleteFileW(pa); DeleteFileW(pb); }
++            if (!ok) InterlockedExchange(&g_fdbWOn, 0);
++        }
++        if (ok) { CreateThread(NULL, 0, fdbWThread, NULL, 0, NULL); g_exFlush = &fdbWFlushNow; }
++        logf("files: small writes (a saved game) are %s.", ok ? "collected into 64 KB ones; self-test against msvcr71 passed, files byte-identical" : w > 0 ? "left as they are - the self-test or a hook failed" : "left as they are ([Engine] FileWriteBuffer = 0)");
++    }
+     logf("files: read-ahead installed (self-test against msvcr71 passed) - the engine's unbuffered file reads (one system call per few bytes while models and animations are parsed) are answered from 4-64 KB windows; "
+          "text-mode files and files open for writing are left alone. Import slots: _read %d, _lseek %d, _close %d, _write %d, _wopen %d, _open %d, _get_osfhandle %d. Files opened earlier are %s.",
+          n[6], n[5], n[2], n[3], n[0], n[1], n[4], g_fdbPio ? "taken up at their first read" : "left as they are (msvcr71's handle table was not understood)");
+@@ -2786,6 +2804,7 @@
+ #include "aotr_streamset.inc"
+ #include "aotr_terrain.inc"
+ #include "aotr_filewarm.inc"
++#include "aotr_filekeep.inc"
+ #include "aotr_hitch.inc"
+ #include "aotr_factions.inc"
+ #include "aotr_shadowmap.inc"
+@@ -3640,6 +3659,7 @@
+         PART("fastcrt", "memory", installFastCrt(base));                        // exact fast memcpy / memset / strlen / strcmp / floor ... for the game's imports
+         PART("fdbuf", "load", installFdBuf(base));                          // [Engine] FileReadAhead: the engine's unbuffered file reads answered from read-ahead windows
+         PART("filewarm", "load", installFileWarm());
++        PART("filekeep", "load", installFileKeep());                        // [Engine] FileKeep: handles of models, textures and sounds held open for the game
+         PART("crashlog", "timers", installCrashLog());                           // fatal exceptions: where, registers and the call chain into the log (diagnostic only)
+         PART("shaderreport", "timers", installShaderReport());                // build 205: [Engine] ShaderReport - DXVK's pipeline-library support and shader / state caches, read from its own log once (read only)
+ 
+diff -ruN -x out bfme2-accelerator-prof/src/aotr_exitlog.inc bfme2-accelerator-diag2/src/aotr_exitlog.inc
+--- bfme2-accelerator-prof/src/aotr_exitlog.inc	2026-12-10 18:28:10.576557621 +0100
++++ bfme2-accelerator-diag2/src/aotr_exitlog.inc	2026-12-15 19:53:20.360105166 +0100
+@@ -16,9 +16,11 @@
+ static HWND g_exWnd = 0;
+ 
+ static DWORD exSince() { ULONG64 t = g_exT0; return t ? (DWORD)(GetTickCount64() - t) : 0; }
++static void (*g_exFlush)() = NULL;                     // writes still collected go to the disk (aotr_fdbuf.inc)
+ static void exMark() { if (!g_exT0) InterlockedCompareExchange64((volatile LONG64*)&g_exT0, (LONG64)GetTickCount64(), 0); }
+ 
+ static void __cdecl ex_exit(int code) {
++    if (g_exFlush) g_exFlush();
+     exMark();
+ #ifdef AOTR_DIAGBUILD
+     if (g_dqExit) g_dqExit();                           // diagnostic build: the match's trend table (aotr_perfdiag.inc)
+@@ -27,11 +29,13 @@
+     o_exExit(code);
+ }
+ static void WINAPI ex_ExitProcessGame(UINT code) {
++    if (g_exFlush) g_exFlush();
+     exMark();
+     logf("exit: ExitProcess(%u) called by the game itself, %lu ms after the window closed - Windows now stops every thread and unloads the DLLs.", code, (unsigned long)exSince());
+     o_exExitGame(code);
+ }
+ static void WINAPI ex_ExitProcessCrt(UINT code) {
++    if (g_exFlush) g_exFlush();
+     exMark();
+     logf("exit: ExitProcess(%u) from the C runtime, %lu ms after the window closed - its clean-up is done; Windows now stops every thread and unloads the DLLs.", code, (unsigned long)exSince());
+     o_exExitCrt(code);
+diff -ruN -x out bfme2-accelerator-prof/src/aotr_fdbuf.inc bfme2-accelerator-diag2/src/aotr_fdbuf.inc
+--- bfme2-accelerator-prof/src/aotr_fdbuf.inc	2026-12-10 18:28:10.566557499 +0100
++++ bfme2-accelerator-diag2/src/aotr_fdbuf.inc	2026-12-15 19:56:35.870657577 +0100
+@@ -17,6 +17,15 @@
+ // before the start and past the end), skips and end-of-file reads against msvcr71's own functions on a second
+ // handle of the same file and compares every result and every byte, single- and multi-threaded.
+ //
++// WRITES (15 December 2026). Log of that day: saving a game took one frame of 15.2 s, 97 % of it in NtWriteFile - the
++// save (Snapshot tree, 0x6DDF2F, under the save dialog 0x819548) writes every field by its own _write of a few bytes
++// through LocalFile::write (0xA19B2D). A disk file opened for writing in binary mode now collects its writes in one
++// 64 KB buffer (state 4). Seeks and the overwriting of a block's length inside the buffer stay in it. It goes to the
++// disk when it is full, when the program leaves its range, reads, closes, asks for the OS handle or the file's status,
++// when any file is opened, and at the latest about a second after the first byte came in (a crash loses no more than
++// that). Not done: append or text mode, a disk with less than 512 MB free (so "disk full" is still reported by the
++// very write that fails), writes to a file that was open before the hooks.
++//
+ // The includer supplies FDB_LOG(fmt, ...) or nothing.
+ #ifndef FDB_LOG
+ #define FDB_LOG(...) ((void)0)
+@@ -39,10 +48,11 @@
+ 
+ struct FdbWin { BYTE* mem; LONG pos, len; DWORD used, grow; };          // file offset of the first byte, valid bytes; mem is FDB_WINMAX long
+ struct FdbFd {
+-    LONG state;                 // 0 never seen (opened before the hooks were in), 1 buffered, 2 opened through the hooks as a candidate, 3 left to msvcr71
++    LONG state;                 // 0 never seen (opened before the hooks were in), 1 buffered, 2 opened through the hooks as a candidate, 3 left to msvcr71, 4 writes collected, 5 opened for writing, no write yet
+     LONG pos, rpos, size;       // where the program is, where the real handle is, how long the file is
+     DWORD clock;
+-    FdbWin win[FDB_NWIN];
++    FdbWin win[FDB_NWIN];       // state 4: win[0] holds bytes not yet written (pos, len); pos/size above are the program's view
++    DWORD wtick;                // when the first of them came in
+ };
+ static FdbFd g_fdb[FDB_MAXFD];
+ static CRITICAL_SECTION g_fdbCs[64];
+@@ -105,8 +115,98 @@
+ }
+ static BOOL fdbCopyOut(void* dst, const BYTE* src, DWORD n) { __try { memcpy(dst, src, n); return TRUE; } __except (EXCEPTION_EXECUTE_HANDLER) { return FALSE; } }
+ 
++// ---- collected writes
++static volatile LONG g_fdbWOn = 0, g_fdbWOpen = 0, g_fdbWFiles = 0, g_fdbWIn = 0, g_fdbWOut = 0, g_fdbWFail = 0;
++static volatile LONG64 g_fdbWBytes = 0;
++static bool fdbWFlush(int fd, FdbFd* f) {                               // lock held, state 4: the collected bytes to the real file
++    FdbWin& w = f->win[0];
++    if (!w.len) return true;
++    LONG n = w.len, at = w.pos; w.len = 0;
++    if (f->rpos != at && fdb_o_lseek(fd, at, 0) != at) { f->rpos = -1; InterlockedIncrement(&g_fdbWFail); return false; }
++    int r = fdb_o_write(fd, w.mem, (unsigned)n);
++    InterlockedIncrement(&g_fdbWOut);
++    f->rpos = r == n ? at + n : -1;
++    if (r != n) { InterlockedIncrement(&g_fdbWFail); return false; }
++    return true;
++}
++static void fdbWReal(int fd, FdbFd* f) {                                // lock held, state 4: file and file pointer as if nothing had been collected
++    fdbWFlush(fd, f);
++    if (f->rpos != f->pos) { long r = fdb_o_lseek(fd, f->pos, 0); f->rpos = r < 0 ? -1 : r; }
++}
++static void fdbWResync(int fd, FdbFd* f) {                              // lock held: take the place and the length from the real file
++    long c = fdb_o_lseek(fd, 0, 1), e = fdb_o_lseek(fd, 0, 2);
++    if (c >= 0) fdb_o_lseek(fd, c, 0);
++    f->pos = f->rpos = c; f->size = e;
++}
++static bool fdbWAdopt(int fd, FdbFd* f) {                               // lock held, state 5, at the first write
++    f->state = 3; InterlockedDecrement(&g_fdbWOpen);
++    INT_PTR h = fdb_o_osf(fd);
++    if (h == -1 || h == -2 || GetFileType((HANDLE)h) != FILE_TYPE_DISK) return false;
++    fdbWResync(fd, f);
++    if (f->pos < 0 || f->size < 0) return false;
++    if (!(f->win[0].mem = fdbWinAlloc())) return false;
++    f->win[0].pos = f->pos; f->win[0].len = 0;
++    f->state = 4; InterlockedIncrement(&g_fdbWOpen); InterlockedIncrement(&g_fdbWFiles);
++    return true;
++}
++static void fdbWFlushAll(DWORD olderMs) {                               // no lock held
++    if (!g_fdbWOpen) return;
++    DWORD now = GetTickCount();
++    for (int fd = 0; fd < FDB_MAXFD; ++fd) {
++        FdbFd* f = &g_fdb[fd];
++        if (f->state != 4 || !f->win[0].len || now - f->wtick < olderMs) continue;
++        CRITICAL_SECTION* cs = &g_fdbCs[fd & 63];
++        EnterCriticalSection(cs);
++        if (f->state == 4) fdbWReal(fd, f);
++        LeaveCriticalSection(cs);
++    }
++}
++#ifndef FDB_THREAD_START
++#define FDB_THREAD_START() ((void)0)
++#endif
++static DWORD WINAPI fdbWThread(LPVOID) { FDB_THREAD_START(); for (;;) { Sleep(250); fdbWFlushAll(750); } return 0; }
++static void fdbWFlushNow() { fdbWFlushAll(0); }
++static int fdbWWrite(int fd, FdbFd* f, const void* buf, unsigned n) {   // lock held, state 4
++    FdbWin& w = f->win[0];
++    if (!n) return 0;
++    bool in = w.len && f->pos >= w.pos && f->pos <= w.pos + w.len && (LONGLONG)(f->pos - w.pos) + n <= FDB_WINMAX;
++    if (!in) {
++        if (w.len && !fdbWFlush(fd, f)) { fdbWResync(fd, f); return -1; }
++        if (!buf || n >= FDB_DIRECT || f->pos < 0 || (LONGLONG)f->pos + n > 0x7FFFFFFF) {                 // large, or for msvcr71 to judge
++            fdbWReal(fd, f);
++            int r = fdb_o_write(fd, buf, n); InterlockedIncrement(&g_fdbWOut);
++            if (r == (int)n) { f->pos += r; f->rpos = f->pos; if (f->pos > f->size) f->size = f->pos; } else fdbWResync(fd, f);
++            return r;
++        }
++        w.pos = f->pos; w.len = 0;
++    }
++    LONG at = f->pos - w.pos;
++    if (!fdbCopyOut(w.mem + at, (const BYTE*)buf, n)) { fdbWReal(fd, f); int r = fdb_o_write(fd, buf, n); fdbWResync(fd, f); return r; }
++    if (!w.len) f->wtick = GetTickCount();
++    if (at + (LONG)n > w.len) w.len = at + (LONG)n;
++    f->pos += (LONG)n; if (f->pos > f->size) f->size = f->pos;
++    g_fdbWIn++; InterlockedExchangeAdd64(&g_fdbWBytes, n);
++    return (int)n;
++}
++static long fdbWSeek(int fd, FdbFd* f, long off, int whence) {          // lock held, state 4
++    if ((unsigned)whence <= 2 && f->pos >= 0) {
++        LONGLONG t = (LONGLONG)off + (whence == 0 ? 0 : whence == 1 ? f->pos : f->size);
++        if (t >= 0 && t <= f->size) { f->pos = (LONG)t; return (long)t; }
++    }
++    fdbWReal(fd, f);
++    long r = fdb_o_lseek(fd, off, whence);
++    if (r >= 0) f->pos = f->rpos = r; else fdbWResync(fd, f);
++    return r;
++}
++
+ static int __cdecl fdb_read(int fd, void* buf, unsigned n) {
+-    if ((unsigned)fd >= FDB_MAXFD || g_fdb[fd].state == 3) { g_fdbNPass++; return fdb_o_read(fd, buf, n); }
++    if ((unsigned)fd < FDB_MAXFD && g_fdb[fd].state == 4) {
++        FdbFd* f = &g_fdb[fd]; CRITICAL_SECTION* cs = &g_fdbCs[fd & 63];
++        EnterCriticalSection(cs);
++        if (f->state == 4) { fdbWReal(fd, f); int r = fdb_o_read(fd, buf, n); if (r > 0) f->pos = f->rpos = f->pos + r; else if (r < 0) fdbWResync(fd, f); LeaveCriticalSection(cs); return r; }
++        LeaveCriticalSection(cs);
++    }
++    if ((unsigned)fd >= FDB_MAXFD || g_fdb[fd].state == 3 || g_fdb[fd].state == 5) { g_fdbNPass++; return fdb_o_read(fd, buf, n); }
+     FdbFd* f = &g_fdb[fd]; CRITICAL_SECTION* cs = &g_fdbCs[fd & 63];
+     EnterCriticalSection(cs);
+     if (f->state == 0) { if (g_fdbOn && fdbLooksBinaryFile(fd) && fdbAdopt(fd, f)) InterlockedIncrement(&g_fdbNLate); else f->state = 3; }
+@@ -165,6 +265,13 @@
+     }
+ }
+ static long __cdecl fdb_lseek(int fd, long off, int whence) {
++    if ((unsigned)fd < FDB_MAXFD && g_fdb[fd].state == 4) {
++        CRITICAL_SECTION* c4 = &g_fdbCs[fd & 63];
++        EnterCriticalSection(c4);
++        long r = g_fdb[fd].state == 4 ? fdbWSeek(fd, &g_fdb[fd], off, whence) : fdb_o_lseek(fd, off, whence);
++        LeaveCriticalSection(c4);
++        return r;
++    }
+     if ((unsigned)fd >= FDB_MAXFD || g_fdb[fd].state != 1) return fdb_o_lseek(fd, off, whence);      // not read ahead of (yet): the real handle is the truth
+     FdbFd* f = &g_fdb[fd]; CRITICAL_SECTION* cs = &g_fdbCs[fd & 63];
+     EnterCriticalSection(cs);
+@@ -186,41 +293,91 @@
+     FdbFd* f = &g_fdb[fd]; CRITICAL_SECTION* cs = &g_fdbCs[fd & 63];
+     EnterCriticalSection(cs);
+     if (f->state == 1) { fdbSync(fd, f); InterlockedIncrement(&g_fdbNRaw); }
++    if (f->state == 4) fdbWReal(fd, f);
++    if (f->state >= 4) InterlockedDecrement(&g_fdbWOpen);
+     fdbDrop(f, 3);
+     LeaveCriticalSection(cs);
+ }
+-static int __cdecl fdb_write(int fd, const void* buf, unsigned n) { fdbGoRaw(fd); return fdb_o_write(fd, buf, n); }
++static int __cdecl fdb_write(int fd, const void* buf, unsigned n) {
++    if ((unsigned)fd < FDB_MAXFD && g_fdb[fd].state >= 4) {
++        FdbFd* f = &g_fdb[fd]; CRITICAL_SECTION* cs = &g_fdbCs[fd & 63];
++        EnterCriticalSection(cs);
++        if (f->state == 5) fdbWAdopt(fd, f);
++        if (f->state == 4) { int r = fdbWWrite(fd, f, buf, n); LeaveCriticalSection(cs); return r; }
++        LeaveCriticalSection(cs);
++    }
++    fdbGoRaw(fd); return fdb_o_write(fd, buf, n); }
+ static INT_PTR __cdecl fdb_get_osfhandle(int fd) { fdbGoRaw(fd); return fdb_o_osf(fd); }
++typedef int (__cdecl* FdbFstatF)(int, void*);
++static FdbFstatF fdb_o_fstat = NULL;
++static int __cdecl fdb_fstat(int fd, void* st) {                        // the size must include what was collected
++    if ((unsigned)fd < FDB_MAXFD && g_fdb[fd].state == 4) { CRITICAL_SECTION* cs = &g_fdbCs[fd & 63]; EnterCriticalSection(cs); if (g_fdb[fd].state == 4) fdbWReal(fd, &g_fdb[fd]); LeaveCriticalSection(cs); }
++    return fdb_o_fstat(fd, st);
++}
++static void (*g_fdbKeepClosing)(int fd) = NULL;
+ static int __cdecl fdb_close(int fd) {
++    if (g_fdbKeepClosing) g_fdbKeepClosing(fd);
++    if ((unsigned)fd < FDB_MAXFD && g_fdb[fd].state >= 4) {
++        FdbFd* f = &g_fdb[fd]; CRITICAL_SECTION* cs = &g_fdbCs[fd & 63];
++        EnterCriticalSection(cs);
++        bool ok = true;
++        if (f->state == 4) ok = fdbWFlush(fd, f);
++        if (f->state >= 4) InterlockedDecrement(&g_fdbWOpen);
++        fdbDrop(f, 3);
++        LeaveCriticalSection(cs);
++        int r = fdb_o_close(fd);
++        return ok ? r : -1;
++    }
+     if ((unsigned)fd < FDB_MAXFD && g_fdb[fd].state) { CRITICAL_SECTION* cs = &g_fdbCs[fd & 63]; EnterCriticalSection(cs); fdbDrop(&g_fdb[fd], 3); LeaveCriticalSection(cs); }   // the number means nothing until the next open
+     return fdb_o_close(fd);
+ }
+ // _O_RDONLY 0, _O_WRONLY 1, _O_RDWR 2, _O_APPEND 8, _O_TEMPORARY 0x40, _O_CREAT 0x100, _O_TRUNC 0x200, _O_EXCL 0x400, _O_TEXT 0x4000, _O_BINARY 0x8000
+-static void fdbOpened(int fd, int oflag) {
++static bool fdbWRoom(const char* a, const wchar_t* w) {                  // 512 MB free where the file is
++    wchar_t dir[1024]; ULARGE_INTEGER avail; DWORD n;
++    if (a) { wchar_t t[1024]; if (!MultiByteToWideChar(CP_ACP, 0, a, -1, t, 1024)) return false; n = GetFullPathNameW(t, 1024, dir, NULL); } else n = GetFullPathNameW(w, 1024, dir, NULL);
++    if (!n || n >= 1024) return false;
++    while (n && dir[n - 1] != L'\\') --n;
++    dir[n] = 0;
++    return GetDiskFreeSpaceExW(dir, &avail, NULL, NULL) && avail.QuadPart >= ((ULONGLONG)512 << 20);
++}
++static void fdbOpened(int fd, int oflag, const char* a, const wchar_t* w) {
+     if ((unsigned)fd >= FDB_MAXFD) return;
++    // for writing, binary, not append, not temporary
++    bool wr = g_fdbWOn && (oflag & 3) && (oflag & 0x8000) && !(oflag & (0x8 | 0x40 | 0x4000)) && fdbWRoom(a, w);
+     CRITICAL_SECTION* cs = &g_fdbCs[fd & 63];
+     EnterCriticalSection(cs);
+     fdbDrop(&g_fdb[fd], 3);                                             // whatever this number meant before
+-    if (g_fdbOn && (oflag & 0x8000) && !(oflag & (0x1 | 0x2 | 0x8 | 0x40 | 0x100 | 0x200 | 0x4000))) g_fdb[fd].state = 2;
++    if (wr) { g_fdb[fd].state = 5; InterlockedIncrement(&g_fdbWOpen); }
++    else if (g_fdbOn && (oflag & 0x8000) && !(oflag & (0x1 | 0x2 | 0x8 | 0x40 | 0x100 | 0x200 | 0x4000))) g_fdb[fd].state = 2;
+     LeaveCriticalSection(cs);
+ }
+ // (v58) every open is timed and told to whoever wants to know (aotr_filewarm.inc: which files the game opens, and how
+ // long the first open of each took - the virus scanner's look)
+ static void (*g_fdbNoteOpen)(const char* a, const wchar_t* w, int oflag, LONG64 ticks) = NULL;
++// (15 December 2026) aotr_filekeep.inc: an asset the game opens may come from a handle held open for it
++static LONG (*g_fdbKeepEntry)(const char* a, const wchar_t* w, int oflag) = NULL;
++static int (*g_fdbKeepOpen)(LONG ent) = NULL;
++static void (*g_fdbKeepOpened)(int fd, LONG ent, bool ours) = NULL;
+ static int __cdecl fdb_wopen(const wchar_t* name, int oflag, int pmode) {
+     void (*note)(const char*, const wchar_t*, int, LONG64) = g_fdbNoteOpen;
+     LARGE_INTEGER t0, t1; if (note) QueryPerformanceCounter(&t0);
+-    int fd = fdb_o_wopen(name, oflag, pmode);
++    if (g_fdbWOpen) fdbWFlushAll(0);                                    // it may be a file still being written
++    LONG ke = g_fdbKeepOpened && name ? g_fdbKeepEntry(NULL, name, oflag) : -1; int kf = ke >= 0 ? g_fdbKeepOpen(ke) : -1;
++    int fd = kf >= 0 ? kf : fdb_o_wopen(name, oflag, pmode);
++    if (g_fdbKeepOpened && fd >= 0) g_fdbKeepOpened(fd, ke, kf >= 0);
+     if (note && fd >= 0 && name) { QueryPerformanceCounter(&t1); note(NULL, name, oflag, t1.QuadPart - t0.QuadPart); }
+-    if (fd >= 0) fdbOpened(fd, oflag);
++    if (fd >= 0) fdbOpened(fd, oflag, NULL, name);
+     return fd;
+ }
+ static int __cdecl fdb_open(const char* name, int oflag, int pmode) {
+     void (*note)(const char*, const wchar_t*, int, LONG64) = g_fdbNoteOpen;
+     LARGE_INTEGER t0, t1; if (note) QueryPerformanceCounter(&t0);
+-    int fd = fdb_o_open(name, oflag, pmode);
++    if (g_fdbWOpen) fdbWFlushAll(0);
++    LONG ke = g_fdbKeepOpened && name ? g_fdbKeepEntry(name, NULL, oflag) : -1; int kf = ke >= 0 ? g_fdbKeepOpen(ke) : -1;
++    int fd = kf >= 0 ? kf : fdb_o_open(name, oflag, pmode);
++    if (g_fdbKeepOpened && fd >= 0) g_fdbKeepOpened(fd, ke, kf >= 0);
+     if (note && fd >= 0 && name) { QueryPerformanceCounter(&t1); note(name, NULL, oflag, t1.QuadPart - t0.QuadPart); }
+-    if (fd >= 0) fdbOpened(fd, oflag);
++    if (fd >= 0) fdbOpened(fd, oflag, name, NULL);
+     return fd;
+ }
+ 
+@@ -276,4 +433,35 @@
+     if (b >= 0) fdb_o_close(b);
+     return ok;
+ }
++// the same writes and seeks through the layer and through msvcr71 into two files, then every byte compared; `seed` varies the walk.
++static bool fdbWriteTest(const wchar_t* pa, const wchar_t* pb, unsigned seed, int steps, int rdwr) {
++    const int fl = 0x8000 | 0x100 | 0x200 | (rdwr ? 2 : 1);
++    int a = fdb_wopen(pa, fl, 0x180), b = fdb_o_wopen(pb, fl, 0x180);
++    bool ok = a >= 0 && b >= 0;
++    static BYTE src[70000], x[700], y[700]; for (int i = 0; i < (int)sizeof(src); ++i) src[i] = (BYTE)((i * 31) ^ (i >> 8) ^ seed);
++    #define FDB_RND(m) (seed = seed * 1103515245u + 12345u, (int)(((seed >> 8) & 0xFFFFFF) % (unsigned)(m)))
++    for (int i = 0; i < steps && ok; ++i) {
++        int k = FDB_RND(1000);
++        if (k < 900) { unsigned n = k < 780 ? 1 + FDB_RND(8) : k < 895 ? FDB_RND(900) : FDB_RND(70000); const BYTE* p = src + FDB_RND(sizeof(src) - n + 1); ok = fdb_write(a, p, n) == fdb_o_write(b, p, n); }
++        else if (k < 960) {                                             // go back to a block's length, write it, return to the end
++            long cur = fdb_o_lseek(b, 0, 1); long at = cur - FDB_RND(k < 950 ? 3000 : 200000); if (at < 0) at = 0;
++            ok = fdb_lseek(a, at, 0) == fdb_o_lseek(b, at, 0) && fdb_write(a, src + k, 4) == fdb_o_write(b, src + k, 4) && fdb_lseek(a, 0, 2) == fdb_o_lseek(b, 0, 2);
++        }
++        else if (k < 985) { int wh = FDB_RND(3); long off = wh == 2 ? -(long)FDB_RND(5000) : wh == 1 ? (long)FDB_RND(4000) - 3000 : (long)FDB_RND(100000); ok = fdb_lseek(a, off, wh) == fdb_o_lseek(b, off, wh); }
++        else if (k < 988) ok = fdb_lseek(a, FDB_RND(3000), 2) == fdb_o_lseek(b, 0, 2) + 0 || true;                              // (position differs on purpose: put right by the next line)
++        else if (k < 995) { unsigned n = 1 + FDB_RND(600); int ra = fdb_read(a, x, n), rb = fdb_o_read(b, y, n); ok = ra == rb && (ra <= 0 || !memcmp(x, y, (size_t)ra)); }
++        else if (k < 997) fdbWFlushAll(0);
++        if (k >= 985 && k < 988) ok = fdb_lseek(a, 0, 2) == fdb_o_lseek(b, 0, 2);
++        ok = ok && fdb_lseek(a, 0, 1) == fdb_o_lseek(b, 0, 1);
++    }
++    #undef FDB_RND
++    if (a >= 0) ok = fdb_close(a) == 0 && ok;
++    if (b >= 0) fdb_o_close(b);
++    if (!ok) return false;
++    a = fdb_o_wopen(pa, 0x8000, 0); b = fdb_o_wopen(pb, 0x8000, 0);
++    ok = a >= 0 && b >= 0 && fdb_o_lseek(a, 0, 2) == fdb_o_lseek(b, 0, 2);
++    if (ok) { fdb_o_lseek(a, 0, 0); fdb_o_lseek(b, 0, 0); for (;;) { int ra = fdb_o_read(a, x, sizeof(x)), rb = fdb_o_read(b, y, sizeof(y)); if (ra != rb || (ra > 0 && memcmp(x, y, (size_t)ra))) { ok = false; break; } if (ra <= 0) break; } }
++    if (a >= 0) fdb_o_close(a); if (b >= 0) fdb_o_close(b);
++    return ok;
++}
+ static void fdbAllRaw() { for (int fd = 0; fd < FDB_MAXFD; ++fd) fdbGoRaw(fd); }
+diff -ruN -x out bfme2-accelerator-prof/src/aotr_filekeep.inc bfme2-accelerator-diag2/src/aotr_filekeep.inc
+--- bfme2-accelerator-prof/src/aotr_filekeep.inc	1970-01-01 01:00:00.000000000 +0100
++++ bfme2-accelerator-diag2/src/aotr_filekeep.inc	2026-12-15 19:52:09.246177557 +0100
+@@ -0,0 +1,215 @@
++// ================================================================ asset files held open for the game (15 December 2026)
++// WHY. Log of 2026-12-15 (7 AI players, 53 minutes): opening ahead (aotr_filewarm.inc) had been over every file 25 s into
++// the match, 10,710 of the 10,732 files the game opened in play had been opened before - and still 2,692 of those opens
++// took more than a millisecond, 9.7 s on the game thread in all, single ones 79 ms (a model's running animation), one
++// close 79 ms. On that machine the scanner looks again at the next open. So an open done and undone ahead does not help
++// there; a handle that is still open does.
++//
++// WHAT. Two threads keep read handles of models, animations, textures and sounds and have read each file once (it is in
++// Windows' file cache then). When the game opens such a file read-only and binary, msvcr71 makes its file number from
++// that handle (_open_osfhandle) instead of calling CreateFile: same file, position 0. A close by the game leaves the real
++// close, which the scanner can hold up too, to these threads. Which files, in this order:
++//   1. what belongs to a thing the game just opened a part of: same folder, same name up to the first '_'
++//      (gunsoldr_skn -> gunsoldr_runa, _atka ...);
++//   2. the two-letter folders the match uses (art\w3d\gu and art\compiledtextures\gu: Gondor's units), once the game has
++//      opened 6 files of one after the menu;
++//   3. the list of earlier sessions, in its order, once the menu is there.
++// Handles are opened with every kind of sharing, so nothing is locked. A file deleted or replaced since is noticed (no
++// links left) and opened the ordinary way. No game logic is touched; the game gets the same bytes.
++// [Engine] FileKeep = most handles held (12000; 0 = off).
++#define FK_RING 8192
++typedef int (__cdecl* FkOsfhF)(INT_PTR, int);
++static FkOsfhF fk_osfh = NULL;
++static HANDLE volatile* g_fkH = NULL;                                       // per entry of the file table: the handle held, or NULL
++static volatile LONG g_fkOn = 0, g_fkMax = 12000, g_fkHeld = 0, g_fkGiven = 0, g_fkStale = 0, g_fkLate = 0, g_fkReady = 0;
++static volatile LONG64 g_fkBytes = 0;
++static LONG g_fkFd[FDB_MAXFD];                                              // file number -> entry + 1 (an asset opened read-only), + 0x40000000 when the handle was ours
++struct FkJob { LONG ent; HANDLE h; LONG ours; };
++static FkJob g_fkClose[FK_RING], g_fkSib[FK_RING]; static DWORD g_fkCloseR = 0, g_fkCloseW = 0, g_fkSibR = 0, g_fkSibW = 0;
++static CRITICAL_SECTION g_fkCs;
++static HANDLE g_fkEvent = NULL;
++static LONG* g_fkSorted = NULL; static LONG g_fkNSorted = 0;
++static BYTE g_fkDirN[65536]; static LONG g_fkDirQ[512]; static volatile LONG g_fkDirW = 0, g_fkDirR = 0;   // by the folder's two letters
++
++static bool fkAsset(const char* p, int n) {                                 // a normalised path
++    if (n < 8) return false;
++    const char* x = p + n - 4;
++    return !memcmp(x, ".w3d", 4) || !memcmp(x, ".dds", 4) || !memcmp(x, ".tga", 4) || !memcmp(x, ".wav", 4) || !memcmp(x, ".mp3", 4);
++}
++static int fkStem(const char* p) {                                          // length of "folder\name_", 0 without one
++    const char* s = strrchr(p, '\\'); if (!s) return 0;
++    const char* u = strchr(s + 1, '_'); return u && u - s > 3 ? (int)(u - p) + 1 : 0;
++}
++static int fkDirLetters(const char* p) {                                    // ...\art\w3d\gu\x or ...\art\compiledtextures\gu\x
++    const char* s = strrchr(p, '\\'); if (!s || s - p < 12 || s[-3] != '\\') return -1;
++    const char* d = s - 3;
++    if (memcmp(d - 8, "\\art\\w3d", 8) && (d - p < 21 || memcmp(d - 21, "\\art\\compiledtextures", 21))) return -1;
++    return (BYTE)s[-2] << 8 | (BYTE)s[-1];
++}
++static void fkPush(FkJob* ring, DWORD* w, DWORD* r, LONG ent, HANDLE h, LONG ours, bool* full) {
++    EnterCriticalSection(&g_fkCs);
++    *full = *w - *r >= FK_RING;
++    if (!*full) { FkJob& j = ring[*w % FK_RING]; j.ent = ent; j.h = h; j.ours = ours; ++*w; }
++    LeaveCriticalSection(&g_fkCs);
++    SetEvent(g_fkEvent);
++}
++static bool fkPop(FkJob* ring, DWORD* w, DWORD* r, FkJob* out) {
++    if (*w == *r) return false;
++    EnterCriticalSection(&g_fkCs);
++    bool ok = *w != *r; if (ok) *out = ring[(*r)++ % FK_RING];
++    LeaveCriticalSection(&g_fkCs);
++    return ok;
++}
++// ---- on the game's side (aotr_fdbuf.inc calls these around its opens and closes)
++static LONG fkEntry(const char* a, const wchar_t* w, int oflag) {           // -1: not one of ours to care for
++    if (!g_fkOn || oflag != 0x8000) return -1;
++    char p[2100]; int n = a ? fwNormA(a, p, sizeof(p)) : fwNormW(w, p, sizeof(p));
++    if (!n || !fkAsset(p, n) || !fwUnderRoot(p, n)) return -1;
++    EnterCriticalSection(&g_fwCs); LONG e = fwIntern(p, n, NULL); LeaveCriticalSection(&g_fwCs);
++    return e;
++}
++static int fkOpen(LONG e) {                                                 // a file number on the handle held, or -1: open it the ordinary way
++    if (e < 0) return -1;
++    if (g_fkReady) {
++        bool full; LONG was = InterlockedOr(&g_fwEnt[e].flags, 16);           // 16: its relatives have been asked for
++        if (!(was & 16)) fkPush(g_fkSib, &g_fkSibW, &g_fkSibR, e, NULL, 0, &full);
++    }
++    HANDLE h = (HANDLE)InterlockedExchangePointer((PVOID volatile*)&g_fkH[e], NULL);
++    if (!h) return -1;
++    InterlockedDecrement(&g_fkHeld);
++    BY_HANDLE_FILE_INFORMATION bi;
++    if (!GetFileInformationByHandle(h, &bi) || !bi.nNumberOfLinks) { InterlockedIncrement(&g_fkStale); CloseHandle(h); return -1; }
++    int fd = fk_osfh((INT_PTR)h, 0x8000);
++    if (fd < 0) { CloseHandle(h); return -1; }
++    InterlockedIncrement(&g_fkGiven);
++    return fd;
++}
++static void fkOpened(int fd, LONG e, bool ours) { if ((unsigned)fd < FDB_MAXFD) g_fkFd[fd] = e < 0 ? 0 : (e + 1) | (ours ? 0x40000000 : 0); }
++static void fkClosing(int fd) {                                             // before msvcr71's _close: a second handle, so that its CloseHandle is not the last one
++    if ((unsigned)fd >= FDB_MAXFD || !g_fkFd[fd]) return;
++    LONG v = g_fkFd[fd]; g_fkFd[fd] = 0;
++    INT_PTR h = fdb_o_osf(fd); HANDLE d = NULL;
++    if (h == -1 || h == -2 || !DuplicateHandle(GetCurrentProcess(), (HANDLE)h, GetCurrentProcess(), &d, 0, FALSE, DUPLICATE_SAME_ACCESS)) return;
++    bool full; fkPush(g_fkClose, &g_fkCloseW, &g_fkCloseR, (v & 0x3FFFFFFF) - 1, d, v & 0x40000000, &full);
++    if (full) CloseHandle(d); else InterlockedIncrement(&g_fkLate);
++}
++// ---- the threads' side
++static bool fkPut(LONG e, HANDLE h) {                                       // false: not kept (closed)
++    if (InterlockedIncrement(&g_fkHeld) <= g_fkMax && !InterlockedCompareExchangePointer((PVOID volatile*)&g_fkH[e], h, NULL)) return true;
++    InterlockedDecrement(&g_fkHeld); CloseHandle(h); return false;
++}
++static void fkHold(LONG e, BYTE* buf, DWORD cap) {
++    if (g_fkH[e] || g_fkHeld >= g_fkMax) return;
++    const char* p = g_fwArena + g_fwEnt[e].off; wchar_t w[1024];
++    if (!fkAsset(p, (int)strlen(p)) || MultiByteToWideChar(CP_UTF8, 0, p, -1, w, 1024) <= 0) return;
++    HANDLE h = CreateFileW(w, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
++    if (h == INVALID_HANDLE_VALUE) return;
++    InterlockedOr(&g_fwEnt[e].flags, 2);
++    if (!(InterlockedOr(&g_fwEnt[e].flags, 32) & 32)) {                     // 32: read once, up to 8 MB
++        DWORD got; DWORD sum = 0;
++        while (sum < (8u << 20) && ReadFile(h, buf, cap, &got, NULL) && got) sum += got;
++        InterlockedExchangeAdd64(&g_fkBytes, sum);
++        if (SetFilePointer(h, 0, NULL, FILE_BEGIN) != 0) { CloseHandle(h); return; }
++    }
++    fkPut(e, h);
++}
++static int __cdecl fkCmp(const void* a, const void* b) { return strcmp(g_fwArena + g_fwEnt[*(const LONG*)a].off, g_fwArena + g_fwEnt[*(const LONG*)b].off); }
++static LONG fkLower(const char* p, int n) {                                 // first sorted entry not below p[0..n)
++    LONG lo = 0, hi = g_fkNSorted;
++    while (lo < hi) { LONG m = (lo + hi) / 2; if (strncmp(g_fwArena + g_fwEnt[g_fkSorted[m]].off, p, (size_t)n) < 0) lo = m + 1; else hi = m; }
++    return lo;
++}
++static void fkHoldPrefix(const char* p, int n, int most, BYTE* buf, DWORD cap);
++static bool fkUrgent(BYTE* buf, DWORD cap) {                                // closes first, then relatives; false: nothing to do
++    FkJob j;
++    if (fkPop(g_fkClose, &g_fkCloseW, &g_fkCloseR, &j)) {
++        if (j.ours && SetFilePointer(j.h, 0, NULL, FILE_BEGIN) == 0) fkPut(j.ent, j.h);
++        else { CloseHandle(j.h); fkHold(j.ent, buf, cap); }
++        return true;
++    }
++    if (fkPop(g_fkSib, &g_fkSibW, &g_fkSibR, &j)) {
++        const char* p = g_fwArena + g_fwEnt[j.ent].off;
++        int n = fkStem(p); if (n) fkHoldPrefix(p, n, 128, buf, cap);
++        int d = g_fwPace ? -1 : fkDirLetters(p);
++        if (d >= 0 && g_fkDirN[d] < 6 && ++g_fkDirN[d] == 6) { LONG at = InterlockedIncrement(&g_fkDirW) - 1; if (at < 512) g_fkDirQ[at] = j.ent; }
++        return true;
++    }
++    return false;
++}
++static void fkHoldPrefix(const char* p, int n, int most, BYTE* buf, DWORD cap) {
++    for (LONG i = fkLower(p, n); i < g_fkNSorted && most-- > 0; ++i) {
++        LONG e = g_fkSorted[i];
++        if (strncmp(g_fwArena + g_fwEnt[e].off, p, (size_t)n)) break;
++        fkHold(e, buf, cap);
++    }
++}
++static void fkHoldDir(LONG ent, BYTE* buf, DWORD cap) {                     // the folder of this file and its twin (models <-> textures)
++    const char* p = g_fwArena + g_fwEnt[ent].off; const char* s = strrchr(p, '\\'); int base = (int)(s - 3 - p);
++    char q[2200]; bool w3d = !memcmp(p + base - 4, "\\w3d", 4);
++    for (int k = 0; k < 2; ++k) {
++        int b = base - (w3d ? 3 : 16); memcpy(q, p, (size_t)b);
++        int n = b + sprintf(q + b, "%s\\%c%c\\", (k == 0) == w3d ? "w3d" : "compiledtextures", s[-2], s[-1]);
++        for (LONG i = fkLower(q, n); i < g_fkNSorted; ++i) {
++            if (strncmp(g_fwArena + g_fwEnt[g_fkSorted[i]].off, q, (size_t)n)) break;
++            fkHold(g_fkSorted[i], buf, cap);
++            while (fkUrgent(buf, cap)) {}                                   // what the game is opening now goes before
++        }
++    }
++}
++static volatile LONG g_fkListNext = 0, g_fkListN = 0;
++static LONG fkSort() {
++    LONG n = 0, all = g_fwN;
++    for (LONG i = 0; i < all; ++i) { const char* p = g_fwArena + g_fwEnt[i].off; if (fkAsset(p, (int)strlen(p))) g_fkSorted[n++] = i; }
++    qsort(g_fkSorted, (size_t)n, sizeof(LONG), fkCmp);
++    g_fkNSorted = n;
++    return n;
++}
++static DWORD WINAPI fkThread(LPVOID arg) {
++    noFreezeSelf();
++    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
++    const DWORD cap = 64 << 10; BYTE* buf = (BYTE*)VirtualAlloc(NULL, cap, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
++    if (!buf) return 0;
++    if (!arg) {
++        while (!g_fwWalkDone) Sleep(50);
++        LONG n = fkSort(); g_fkListN = g_fwWorkN;
++        InterlockedExchange(&g_fkReady, 1);
++        logf("files: holding handles of the game's models, textures and sounds - %d known, at most %d held ([Engine] FileKeep).", (int)n, (int)g_fkMax);
++    }
++    LARGE_INTEGER t; LONG64 f = g_pqpf.QuadPart ? g_pqpf.QuadPart : 1; QueryPerformanceCounter(&t); LONG64 said = t.QuadPart; LONG lastGiven = 0;
++    for (;;) {
++        if (!arg) { QueryPerformanceCounter(&t); LONG g = g_fkGiven;
++            if (t.QuadPart - said > 30 * f && g != lastGiven) { logf("files: %d opens of the game answered from handles held (%d in the last 30 s), %d held now, %d closes done for it, %d files had been replaced; %d MB read ahead.", (int)g, (int)(g - lastGiven), (int)g_fkHeld, (int)g_fkLate, (int)g_fkStale, (int)(g_fkBytes >> 20)); lastGiven = g; said = t.QuadPart; } }
++        if (!g_fkReady) { if (!fkUrgent(buf, cap)) Sleep(20); continue; }
++        if (fkUrgent(buf, cap)) continue;
++        LONG d = g_fkDirR;
++        if (d < g_fkDirW && d < 512 && g_fkDirQ[d]) { if (InterlockedCompareExchange(&g_fkDirR, d + 1, d) == d) fkHoldDir(g_fkDirQ[d], buf, cap); continue; }
++        LONG i = g_fkListNext;
++        if (!g_fwPace && i < g_fkListN && g_fkHeld < g_fkMax / 2) {           // the list: half of the room, the rest is for what this match brings
++            if (InterlockedCompareExchange(&g_fkListNext, i + 1, i) == i && (g_fwEnt[g_fwWork[i]].flags & 4)) fkHold(g_fwWork[i], buf, cap);
++            continue;
++        }
++        WaitForSingleObject(g_fkEvent, 200);
++    }
++}
++static bool fkInstall(HMODULE crt, int most, int threads) {
++    fk_osfh = (FkOsfhF)GetProcAddress(crt, "_open_osfhandle");
++    g_fkH = (HANDLE volatile*)VirtualAlloc(NULL, sizeof(HANDLE) * FW_MAXENT, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
++    g_fkSorted = (LONG*)VirtualAlloc(NULL, sizeof(LONG) * FW_MAXENT, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
++    g_fkEvent = CreateEventA(NULL, FALSE, FALSE, NULL);
++    if (!fk_osfh || !g_fkH || !g_fkSorted || !g_fkEvent) return false;
++    InitializeCriticalSection(&g_fkCs);
++    g_fkMax = most;
++    g_fdbKeepEntry = &fkEntry; g_fdbKeepOpen = &fkOpen; g_fdbKeepOpened = &fkOpened; g_fdbKeepClosing = &fkClosing;
++    InterlockedExchange(&g_fkOn, 1);
++    for (int i = 0; i < threads; ++i) { HANDLE t = CreateThread(NULL, 128 * 1024, fkThread, (LPVOID)(LONG_PTR)i, 0, NULL); if (t) CloseHandle(t); }
++    return true;
++}
++static void installFileKeep() {                                             // after the read-ahead and the opening ahead
++    char ini[MAX_PATH]; aotrPath(ini, "bfme2_accel.ini");
++    int most = GetFileAttributesA(ini) != INVALID_FILE_ATTRIBUTES ? (int)GetPrivateProfileIntA("Engine", "FileKeep", 12000, ini) : 12000;
++    if (most <= 0) { logf("files: no handles are held ([Engine] FileKeep = 0)."); return; }
++    if (most > 30000) most = 30000;
++    HMODULE crt = GetModuleHandleA("msvcr71.dll");
++    if (!g_fwOn || !g_fdbOn || !crt) { logf("files: no handles are held - it needs FileWarm and FileReadAhead."); return; }
++    if (!fkInstall(crt, most, 2)) logf("files: no handles are held - msvcr71's _open_osfhandle or memory is missing.");
++}
+diff -ruN -x out bfme2-accelerator-prof/src/aotr_filewarm.inc bfme2-accelerator-diag2/src/aotr_filewarm.inc
+--- bfme2-accelerator-prof/src/aotr_filewarm.inc	2026-12-10 18:28:10.568557523 +0100
++++ bfme2-accelerator-diag2/src/aotr_filewarm.inc	2026-12-15 19:52:09.261177752 +0100
+@@ -38,9 +38,9 @@
+ // new files count too, so the threads are never held back by files the list does not have); once frames flow (the
+ // menu), or after 120 s, the rest goes on as before. Without a saved list (a first start) nothing is held back. FileWarmLead = 0: as before.
+ 
+-#define FW_MAXENT  (1 << 17)
+-#define FW_TABLE   (1 << 18)
+-#define FW_ARENA   (16u << 20)
++#define FW_MAXENT  (1 << 18)          // (15 December 2026: was 1 << 17, and a full installation has more files than that)
++#define FW_TABLE   (1 << 19)
++#define FW_ARENA   (32u << 20)
+ #define FW_MAXROOT 24
+ struct FwEnt { DWORD off; DWORD hash; volatile LONG flags; };              // flags: 1 the game opened it this session, 2 opened ahead by us, 4 on the saved list, 8 queued
+ static FwEnt* g_fwEnt = NULL; static volatile LONG g_fwN = 0;
+diff -ruN -x out bfme2-accelerator-prof/src/build_fdbwrite_test.bat bfme2-accelerator-diag2/src/build_fdbwrite_test.bat
+--- bfme2-accelerator-prof/src/build_fdbwrite_test.bat	1970-01-01 01:00:00.000000000 +0100
++++ bfme2-accelerator-diag2/src/build_fdbwrite_test.bat	2026-12-15 19:56:35.867657538 +0100
+@@ -0,0 +1,5 @@
++@echo off
++setlocal
++call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars32.bat" >nul 2>&1
++cd /d "%~dp0"
++cl /nologo /O2 /MT /W3 /EHsc /Fe:fdbwrite_test.exe fdbwrite_test.cpp /link kernel32.lib user32.lib advapi32.lib
+diff -ruN -x out bfme2-accelerator-prof/src/build_filekeep_test.bat bfme2-accelerator-diag2/src/build_filekeep_test.bat
+--- bfme2-accelerator-prof/src/build_filekeep_test.bat	1970-01-01 01:00:00.000000000 +0100
++++ bfme2-accelerator-diag2/src/build_filekeep_test.bat	2026-12-15 19:56:35.868657551 +0100
+@@ -0,0 +1,5 @@
++@echo off
++setlocal
++call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars32.bat" >nul 2>&1
++cd /d "%~dp0"
++cl /nologo /O2 /MT /W3 /EHsc /Fe:filekeep_test.exe filekeep_test.cpp /link kernel32.lib user32.lib advapi32.lib
+diff -ruN -x out bfme2-accelerator-prof/src/fdbwrite_test.cpp bfme2-accelerator-diag2/src/fdbwrite_test.cpp
+--- bfme2-accelerator-prof/src/fdbwrite_test.cpp	1970-01-01 01:00:00.000000000 +0100
++++ bfme2-accelerator-diag2/src/fdbwrite_test.cpp	2026-12-15 19:48:30.168323551 +0100
+@@ -0,0 +1,49 @@
++// fdbwrite_test.cpp - the collected writes of aotr_fdbuf.inc against msvcr71's own _write, file against file.
++//   fdbwrite_test <msvcr71.dll>
++#define WIN32_LEAN_AND_MEAN
++#include <windows.h>
++#include <stdio.h>
++#include <string.h>
++#include "aotr_fdbuf.inc"
++static int bad = 0;
++static void check(bool ok, const char* what) { printf("%s  %s\n", ok ? "PASS" : "FAIL", what); if (!ok) bad++; fflush(stdout); }
++static double now() { LARGE_INTEGER t, f; QueryPerformanceCounter(&t); QueryPerformanceFrequency(&f); return (double)t.QuadPart * 1000 / (double)f.QuadPart; }
++static bool same(const wchar_t* pa, const wchar_t* pb) {
++    FILE* a = _wfopen(pa, L"rb"), *b = _wfopen(pb, L"rb"); bool ok = a && b; static char x[65536], y[65536];
++    while (ok) { size_t n = fread(x, 1, sizeof(x), a), m = fread(y, 1, sizeof(y), b); if (n != m || memcmp(x, y, n)) ok = false; if (!n) break; }
++    if (a) fclose(a); if (b) fclose(b); return ok;
++}
++int main(int argc, char** argv) {
++    HMODULE crt = LoadLibraryA(argc > 1 ? argv[1] : "msvcr71.dll");
++    if (!crt || !fdbInit(crt)) { printf("no msvcr71.dll\n"); return 2; }
++    fdb_o_fstat = (FdbFstatF)GetProcAddress(crt, "_fstat");
++    g_fdbOn = 1; g_fdbWOn = 1; CreateThread(NULL, 0, fdbWThread, NULL, 0, NULL);
++    const wchar_t* A = L"fdbw_a.bin", *B = L"fdbw_b.bin"; char t[200];
++    LONG f0 = g_fdbWFiles; int okN = 0;
++    for (int s = 0; s < 60; ++s) if (fdbWriteTest(A, B, 1000u + s * 7919u, 6000, s & 1)) okN++; else printf("   seed %d differs\n", s);
++    sprintf(t, "%d of 60 random walks (6,000 steps each: writes, length patch-ups, seeks, reads, flushes) give identical files and results", okN); check(okN == 60, t);
++    check(g_fdbWFiles - f0 == 60, "every one of them really went through the write buffer");
++    // a save game's pattern: many small fields in nested blocks with their length written back
++    for (int pass = 0; pass < 2; ++pass) {
++        double t0 = now(); int fd = pass ? fdb_wopen(A, 0x8301, 0x180) : fdb_o_wopen(B, 0x8301, 0x180); LONG out0 = g_fdbWOut, in0 = g_fdbWIn;
++        FdbWriteF W = pass ? fdb_write : fdb_o_write; FdbSeekF S = pass ? fdb_lseek : fdb_o_lseek; unsigned r = 5; int calls = 0;
++        for (int blk = 0; blk < 6000; ++blk) {
++            long at = S(fd, 0, 1); int zero = 0; W(fd, &zero, 4); ++calls;
++            for (int i = 0; i < 60; ++i) { r = r * 1103515245u + 12345u; W(fd, &r, 1 + (r >> 16) % 4); ++calls; }
++            long end = S(fd, 0, 1); int len = end - at - 4; S(fd, at, 0); W(fd, &len, 4); ++calls; S(fd, end, 0);
++        }
++        (pass ? fdb_close : fdb_o_close)(fd);
++        printf("      save-like file, %d writes: %s %.0f ms, %d system writes\n", calls, pass ? "through the buffer" : "msvcr71 alone     ", now() - t0, pass ? (int)(g_fdbWOut - out0) : calls); (void)in0;
++    }
++    check(same(A, B), "save-like file is byte-identical");
++    // opened again / status / OS handle / timed flush while still open
++    { int fd = fdb_wopen(A, 0x8301, 0x180); fdb_write(fd, "hello", 5); int q = fdb_wopen(A, 0x8000, 0); char b[8] = { 0 }; int n = fdb_read(q, b, 8); fdb_close(q); check(n == 5 && !memcmp(b, "hello", 5), "a second open of the file sees what was written so far");
++      fdb_write(fd, "abc", 3); char st[64]; fdb_fstat(fd, st); HANDLE h = CreateFileW(A, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL); check(GetFileSize(h, NULL) == 8, "_fstat writes the collected bytes first");
++      fdb_write(fd, "d", 1); check(GetFileSize(h, NULL) == 8, "(a write is held back)"); Sleep(1400); check(GetFileSize(h, NULL) == 9, "left alone, it is on disk within about a second");
++      fdb_write(fd, "e", 1); fdb_get_osfhandle(fd); check(GetFileSize(h, NULL) == 10 && g_fdb[fd].state == 3, "asking for the OS handle writes it and ends the buffering"); CloseHandle(h); fdb_close(fd); }
++    { int fd = fdb_wopen(A, 0x8009, 0x180); fdb_write(fd, "x", 1); check(g_fdb[fd].state == 3, "append mode is left alone"); fdb_close(fd); fd = fdb_wopen(A, 0x4001, 0x180); fdb_write(fd, "x\n", 2); check(g_fdb[fd].state == 3, "text mode is left alone"); fdb_close(fd); }
++    { int fd = fdb_wopen(A, 0x8301, 0x180); fdb_write(fd, "0123456789", 10); fdb_o_close(fd); int r = fdb_write(fd, "z", 1); (void)r; int c = fdb_close(fd); check(c == -1, "a failed flush is reported by close"); }
++    check(g_fdbWOpen == 0, "no file left in the list of open ones");
++    DeleteFileW(A); DeleteFileW(B);
++    printf("%s: %d failed\n", bad ? "FAILED" : "ALL PASSED", bad); return bad;
++}
+diff -ruN -x out bfme2-accelerator-prof/src/filekeep_test.cpp bfme2-accelerator-diag2/src/filekeep_test.cpp
+--- bfme2-accelerator-prof/src/filekeep_test.cpp	1970-01-01 01:00:00.000000000 +0100
++++ bfme2-accelerator-diag2/src/filekeep_test.cpp	2026-12-15 19:55:08.699519198 +0100
+@@ -0,0 +1,67 @@
++// filekeep_test.cpp - aotr_filekeep.inc: the files a program gets through held handles are the files it would have got.
++//   filekeep_test <msvcr71.dll>     (makes its own folder tree under the temp folder, removes it at the end)
++#define WIN32_LEAN_AND_MEAN
++#include <windows.h>
++#include <stdio.h>
++#include <stdarg.h>
++#include <stdlib.h>
++#include <string.h>
++#include "aotr_fdbuf.inc"
++static LARGE_INTEGER g_pqpf; static LONG64 qpcNow() { LARGE_INTEGER t; QueryPerformanceCounter(&t); return t.QuadPart; }
++static volatile LONG64 g_mkFrames = 0; static volatile LONG g_initLive = 1; static const char* volatile g_partNow = NULL; static DWORD g_partT0 = 0;
++static void noFreezeSelf() {}
++static void logf(const char* f, ...) { va_list a; va_start(a, f); printf("   log: "); vprintf(f, a); printf("\n"); va_end(a); }
++static void aotrPath(char* o, const char* n) { strcpy(o, n); }
++#include "aotr_filewarm.inc"
++#include "aotr_filekeep.inc"
++static int bad = 0;
++static void check(bool ok, const char* what) { printf("%s  %s\n", ok ? "PASS" : "FAIL", what); if (!ok) bad++; fflush(stdout); }
++static wchar_t root[MAX_PATH], files[4000][MAX_PATH]; static int nf = 0;
++static void mk(const wchar_t* rel, int seed, int size) {
++    wsprintfW(files[nf], L"%s%s", root, rel); HANDLE h = CreateFileW(files[nf], GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL); DWORD w;
++    BYTE b[4096]; for (int i = 0; i < size;) { int k = size - i < 4096 ? size - i : 4096; for (int j = 0; j < k; ++j) b[j] = (BYTE)((i + j) * 31 + seed * 7 + ((i + j) >> 8)); WriteFile(h, b, k, &w, NULL); i += k; }
++    CloseHandle(h); nf++;
++}
++static bool compare(const wchar_t* p, unsigned seed) {                    // layer against msvcr71: reads, seeks, end
++    int a = fdb_wopen(p, 0x8000, 0), b = fdb_o_wopen(p, 0x8000, 0); BYTE x[9000], y[9000]; if (a < 0 && b < 0) return true;   // the file deleted further down: gone for both
++    bool ok = a >= 0 && b >= 0;
++    ok = ok && fdb_lseek(a, 0, 1) == 0;
++    for (int i = 0; i < 60 && ok; ++i) { seed = seed * 1103515245u + 12345u; unsigned k = seed >> 12;
++        if (k % 4 == 0) ok = fdb_lseek(a, (long)(k % 30000), 0) == fdb_o_lseek(b, (long)(k % 30000), 0);
++        else { unsigned n = 1 + k % 8999; int ra = fdb_read(a, x, n), rb = fdb_o_read(b, y, n); ok = ra == rb && (ra <= 0 || !memcmp(x, y, ra)); } }
++    if (a >= 0) ok = fdb_close(a) == 0 && ok; if (b >= 0) fdb_o_close(b); return ok;
++}
++static volatile LONG g_tbad = 0;
++static DWORD WINAPI hammer(LPVOID s) { unsigned r = (unsigned)(ULONG_PTR)s * 7777u + 1; for (int i = 0; i < 1500; ++i) { r = r * 1103515245u + 12345u; if (!compare(files[(r >> 10) % nf], r)) InterlockedIncrement(&g_tbad); } return 0; }
++int main(int argc, char** argv) {
++    QueryPerformanceFrequency(&g_pqpf); HMODULE crt = LoadLibraryA(argc > 1 ? argv[1] : "msvcr71.dll");
++    if (!crt || !fdbInit(crt)) return 2;
++    g_fdbOn = 1; wchar_t t[MAX_PATH]; GetTempPathW(MAX_PATH, t); wsprintfW(root, L"%sAotrFk_%u\\", t, GetCurrentProcessId()); CreateDirectoryW(root, NULL);
++    static const wchar_t* d[] = { L"art", L"art\\w3d", L"art\\compiledtextures", L"art\\w3d\\gu", L"art\\compiledtextures\\gu", L"art\\w3d\\mu", L"art\\compiledtextures\\mu", L"data" };
++    wchar_t p[MAX_PATH]; int i; for (i = 0; i < 8; ++i) { wsprintfW(p, L"%s%s", root, d[i]); CreateDirectoryW(p, NULL); }
++    for (i = 0; i < 150; ++i) { wsprintfW(p, L"art\\w3d\\gu\\GUnit%d_skn.w3d", i); mk(p, i, i * 333); wsprintfW(p, L"art\\w3d\\gu\\GUnit%d_runa.w3d", i); mk(p, i + 1000, 20000 + i); wsprintfW(p, L"art\\compiledtextures\\gu\\gtex%d.dds", i); mk(p, i + 2000, 70000); wsprintfW(p, L"art\\w3d\\mu\\mthing%d_skn.w3d", i); mk(p, i + 3000, 900); }
++    mk(L"data\\x.ini", 1, 500);
++    InitializeCriticalSection(&g_fwCs);
++    g_fwEnt = (FwEnt*)VirtualAlloc(NULL, sizeof(FwEnt) * FW_MAXENT, MEM_COMMIT, PAGE_READWRITE); g_fwTab = (DWORD*)VirtualAlloc(NULL, 4 * FW_TABLE, MEM_COMMIT, PAGE_READWRITE);
++    g_fwOrder = (LONG*)VirtualAlloc(NULL, 4 * FW_MAXENT, MEM_COMMIT, PAGE_READWRITE); g_fwWork = (LONG*)VirtualAlloc(NULL, 4 * FW_MAXENT, MEM_COMMIT, PAGE_READWRITE); g_fwArena = (char*)VirtualAlloc(NULL, FW_ARENA, MEM_RESERVE, PAGE_READWRITE);
++    fwAddRoot(root, 1); g_fwOn = 1; g_fdbNoteOpen = &fwNoteOpen;
++    g_fwFound = (FwFound*)VirtualAlloc(NULL, sizeof(FwFound) * FW_MAXENT, MEM_COMMIT, PAGE_READWRITE);
++    { char rn[700]; int rl = fwNormW(root, rn, sizeof(rn)); fwWalk(root, rn, rl, 1, 0); fwQueueFound(); } g_fwWalkDone = 1;
++    check(fkInstall(crt, 400, 2), "installed"); for (i = 0; i < 100 && !g_fkReady; ++i) Sleep(20);
++    check(g_fkNSorted == 600, "600 asset files known (the ini is not one)"); check(g_fkHeld == 0, "nothing is held before the game asks");
++    check(compare(files[0], 1), "first file of a unit is right"); Sleep(300);
++    { char n[2100]; int k = fwNormW(files[1], n, sizeof(n)); LONG e = fwIntern(n, k, NULL); check(g_fkH[e] != NULL, "its sibling (gunit0_runa) is held by now"); }
++    LONG g0 = g_fkGiven; check(compare(files[1], 2), "the sibling reads the same"); check(g_fkGiven == g0 + 1, "and came from the held handle");
++    Sleep(200); g0 = g_fkGiven; check(compare(files[1], 3) && g_fkGiven == g0 + 1, "opened again: from the same handle, from position 0");
++    for (i = 1; i < 8; ++i) compare(files[i * 4], i); Sleep(1500);
++    { int held = 0; for (i = 0; i < nf; ++i) if (wcsstr(files[i], L"\\gu\\")) { char n[2100]; int k = fwNormW(files[i], n, sizeof(n)); LONG e = fwIntern(n, k, NULL); if (g_fkH[e]) held++; } char m[160]; sprintf(m, "after 6 files of one folder, that folder and its textures are held: %d (limit 400), in all %d", held, (int)g_fkHeld); check(held >= 390 && g_fkHeld <= 400, m); }
++    { wchar_t* q = files[(20) * 4 + 1]; DeleteFileW(q); HANDLE h = CreateFileW(q, GENERIC_WRITE, 0, NULL, CREATE_NEW, 0, NULL); DWORD w; if (h != INVALID_HANDLE_VALUE) { WriteFile(h, "new", 3, &w, NULL); CloseHandle(h);
++        int fd = fdb_wopen(q, 0x8000, 0); char b[8] = { 0 }; int n = fdb_read(fd, b, 8); fdb_close(fd); check(n == 3 && !memcmp(b, "new", 3), "a file replaced while held: the new one is opened"); } else printf("      (this Windows keeps the name until the handle is closed: error %lu)\n", GetLastError()); }
++    { int fd = fdb_wopen(files[3], 0x8002, 0); check(fd >= 0 && g_fkFd[fd] == 0, "opening for writing is left alone"); fdb_close(fd); }
++    HANDLE th[4]; for (i = 0; i < 4; ++i) th[i] = CreateThread(NULL, 0, hammer, (LPVOID)(ULONG_PTR)(i + 1), 0, NULL); WaitForMultipleObjects(4, th, TRUE, INFINITE);
++    { char m[200]; sprintf(m, "4 threads, 6,000 opens compared: %d wrong; %d answered from held handles", (int)g_tbad, (int)g_fkGiven); check(g_tbad == 0, m); }
++    Sleep(500); { int n = 0; for (i = 0; i < g_fwN; ++i) if (g_fkH[i]) n++; check(n == g_fkHeld && n <= 400, "count of held handles is right and within the limit"); }
++    check(g_fkCloseR == g_fkCloseW && g_fkSibR == g_fkSibW, "all work done"); g_fkOn = 0; g_fkMax = 0; for (i = 0; i < g_fwN; ++i) if (g_fkH[i]) CloseHandle((HANDLE)g_fkH[i]);
++    for (i = 0; i < nf; ++i) DeleteFileW(files[i]); for (i = 7; i >= 0; --i) { wsprintfW(p, L"%s%s", root, d[i]); RemoveDirectoryW(p); } RemoveDirectoryW(root);
++    printf("%s: %d failed\n", bad ? "FAILED" : "ALL PASSED", bad); return bad;
++}

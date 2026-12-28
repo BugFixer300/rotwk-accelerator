@@ -1,0 +1,85 @@
+BFME2 Accelerator - installing it as a single file
+==================================================
+
+The accelerator is one file in the game folder, and the game loads it by itself every time it
+starts. There is no loader any more (build 165).
+
+
+Install
+-------
+1. Copy  tapi32.dll  and  d3d9.dll  into the folder that holds game.dat:
+      The Rise of the Witch-king (and Age of the Ring, Edain ...):   ...\rotwk\
+      The Battle for Middle-earth II:                                ...\bfme2\
+   Replace the d3d9.dll that is there (that was DXVK on its own; DXVK is now inside the
+   accelerator folder).
+2. Copy the folder  accelerator  next to the mod's folder - for Age of the Ring that is
+   ...\AgeoftheRing\ (beside aotr\ and rotwk\; aotr is the folder the game is started
+   with "-mod"). Without a mod (plain RotWK or BFME2) it goes next to game.dat instead.
+   Put into the game folder (rotwk\) by mistake - or when you update by extracting a new
+   zip there - it is brought over at the next start: everything new in it is moved into
+   ...\AgeoftheRing\accelerator, your own bfme2_accel.ini there is kept, and the second
+   folder is removed, so there is only ever one.
+3. Start the game the way you always do (its own shortcut, the mod launcher, T3A, ...).
+
+That's all. The accelerator starts about a second after the game does.
+
+- Everything the accelerator needs or writes is in the accelerator folder: the settings
+  (bfme2_accel.ini - edit it to change a setting; it is never overwritten), the log
+  (bfme2_accel.log), the texture cache, DXVK and its dxvk.conf, DXVK's own log and cache.
+  The game folder itself only gets tapi32.dll and d3d9.dll.
+- Where it is: next to the folder named after -mod on the game's command line (for Age of
+  the Ring ...\AgeoftheRing\accelerator, beside aotr and rotwk), so the mod's launcher and
+  updater never touch it; else next to game.dat. An accelerator folder inside aotr or next
+  to game.dat (an earlier build's, or a new zip extracted there) is merged into it at every
+  start (build 206): a file it lacks is moved over, of two copies the newer is kept, and the
+  other folder's bfme2_accel.ini and logs are kept as "... (from rotwk).ini / .log". The log
+  says what was merged ("files: a second accelerator folder ... was merged ...").
+- Coming from an earlier build: its bfme2_accel.ini, log and texture cache in the game folder
+  are moved into the accelerator folder at the first start. The old dxvk folder and
+  dxvk.conf in the game folder are no longer used and can be deleted.
+- The log is bfme2_accel.log in the accelerator folder. Its first lines say which
+  game.dat and mod were found and what was switched on, and near the end of the start-up:
+      init: loaded by the game itself as tapi32.dll (no loader needed)
+- If the accelerator folder cannot be written (for example under Program Files without
+  administrator rights), the settings go to  %LOCALAPPDATA%\BFME2 Accelerator\  instead.
+
+
+Which Direct3D 9 is used (DXVK)
+-------------------------------
+d3d9.dll looks at the graphics card at every start and uses the newest DXVK it can run:
+   - DXVK 3.2.1  on cards whose driver supports Vulkan 1.3 and what DXVK 3.2.1 needs,
+   - DXVK 2.6.2  on other Vulkan 1.3 cards,
+   - DXVK 1.10.3 on older cards with Vulkan 1.1 / 1.2,
+   - Windows' own Direct3D 9 otherwise (the game runs; the accelerator's render thread stays off).
+bfme2_accel.log names the card, its Vulkan version and the choice (lines starting "dxvk:").
+To choose yourself: DxvkVersion = 3, 2, 1 or Native in bfme2_accel.ini.
+
+
+Uninstall
+---------
+Delete  tapi32.dll  from the game folder and the  accelerator  folder from the mod's folder,
+and put DXVK's
+own d3d9.dll (or none) back in place of the package's d3d9.dll. The game is exactly as before.
+
+
+Why tapi32.dll?
+---------------
+game.dat uses Windows' tapi32.dll for modem games. Windows looks for that file in the game's
+own folder first, so a tapi32.dll there is loaded with the game. This one is the accelerator,
+and it passes every telephony call on, unchanged, to Windows' own tapi32.dll - so modem and
+all other games work as before. It is the only DLL of the game that no other program in the
+folder uses: dinput8.dll is already taken in many installations (a Direct3D overlay that comes
+with the mods), d3d9.dll is DXVK, and the rest are the game's own files.
+
+Nothing is changed in game.dat or in any other file of the game.
+
+
+Things worth knowing
+--------------------
+- Only game.dat is accelerated. If another program in the folder (a launcher) happens to load
+  tapi32.dll, the file just passes the calls on.
+- Coming from the loader: bfme2_accel_loader.exe and bfme2_accel.dll are no longer needed and
+  can be deleted. Start the game with its own shortcut or the mod launcher.
+- Keep DXVK on (d3d9.dll in the same folder).
+- Something goes wrong during start-up? The game keeps running without the rest of the
+  accelerator, and the log says what happened. Delete tapi32.dll to go back to the plain game.
